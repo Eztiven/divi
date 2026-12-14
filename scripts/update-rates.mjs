@@ -85,7 +85,53 @@ function meanBest(prices) {
 
 // ---------- fuentes de datos ----------
 
-// Binance P2P: PROMEDIO de las 3 mejores ofertas (Binance ya las ordena por mejor precio).
+// Binance a veces pone ARRIBA ofertas que un usuario normal no puede tomar o que no
+// son el mercado: anuncios promocionados/con cupón, de comerciantes que exigen KYC
+// adicional, o con mínimos enormes. Si se cuelan en las 3 mejores mueven mucho el
+// promedio. Se descartan antes de promediar:
+//   1. marcados como promoción (privilegeType, etiqueta del sistema, cupón/voucher)
+//   2. no operables o que piden verificación adicional al que toma la oferta
+//   3. que no aceptan el monto típico (por si la API no filtró bien transAmount)
+//   4. precio a más de OUTLIER_PCT de la mediana de la página (un precio "gancho")
+const OUTLIER_PCT = 1;
+function hasValue(v) {
+  if (v == null || v === "" || v === false) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "object") return Object.keys(v).length > 0;
+  return true;
+}
+function isPromoOrRestricted(adv, transAmount) {
+  if (!adv || adv.isTradable === false) return true;
+  if (hasValue(adv.privilegeType) || hasValue(adv.advSystemLabelRet) ||
+      hasValue(adv.bestVoucher) || hasValue(adv.voucherTemplate)) return true;
+  if (Number(adv.takerAdditionalKycRequired) === 1) return true;
+  if (transAmount) {
+    const min = Number(adv.minSingleTransAmount);
+    const max = Number(adv.dynamicMaxSingleTransAmount ?? adv.maxSingleTransAmount);
+    if (Number.isFinite(min) && min > transAmount) return true;
+    if (Number.isFinite(max) && max < transAmount) return true;
+  }
+  return false;
+}
+function median(nums) {
+  const s = [...nums].sort((a, b) => a - b);
+  if (!s.length) return null;
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+// Precio limpio de una página de anuncios (en el orden de Binance: mejor primero).
+function cleanP2PPrice(data, transAmount = null) {
+  const prices = (data || [])
+    .filter((d) => !isPromoOrRestricted(d?.adv, transAmount))
+    .map((d) => Number(d?.adv?.price))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const med = median(prices);
+  if (med == null) return null;
+  const sane = prices.filter((p) => (Math.abs(p - med) / med) * 100 <= OUTLIER_PCT);
+  return meanBest(sane);
+}
+
+// Binance P2P: PROMEDIO de las 3 mejores ofertas LIMPIAS (ver cleanP2PPrice).
 //   tradeType "BUY"  -> a como TU compras USDT  = "venta" del dolar (lo que pagas)
 //   tradeType "SELL" -> a como TU vendes USDT   = "compra" del dolar (lo que te dan)
 //   transAmount (fiat, opcional) -> solo ofertas que aceptan ese monto, así el precio
@@ -93,14 +139,13 @@ function meanBest(prices) {
 //     mejores ofertas con mínimos enormes que un usuario normal no puede usar).
 async function binanceP2P(fiat, tradeType, transAmount = null) {
   try {
-    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 8, payTypes: [], publisherType: null };
+    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 20, payTypes: [], publisherType: null };
     if (transAmount) body.transAmount = String(transAmount);
     const json = await getJSON(
       "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
     );
-    const prices = (json?.data || []).map((d) => Number(d?.adv?.price));
-    return meanBest(prices);
+    return cleanP2PPrice(json?.data, transAmount);
   } catch (e) {
     console.warn(`  ! Binance P2P ${fiat}/${tradeType} fallo: ${e.message}`);
     return null;
@@ -113,14 +158,13 @@ const BANKS = ["Banesco", "Mercantil", "Provincial", "BancoDeVenezuela", "Bancam
 // Promedio de precio de las ofertas P2P filtradas por UN banco concreto (y monto).
 async function binanceP2PAvgBank(fiat, tradeType, payType, transAmount = null) {
   try {
-    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 10, payTypes: [payType], publisherType: null };
+    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 20, payTypes: [payType], publisherType: null };
     if (transAmount) body.transAmount = String(transAmount);
     const json = await getJSON(
       "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
     );
-    const prices = (json?.data || []).map((d) => Number(d?.adv?.price));
-    return meanBest(prices);
+    return cleanP2PPrice(json?.data, transAmount);
   } catch (e) {
     console.warn(`  ! Binance P2P ${payType}/${tradeType} fallo: ${e.message}`);
     return null;
@@ -523,6 +567,8 @@ async function main() {
   const TARGET_USDT = 100;
   const refRate = prev?.ves_venta || prev?.bcv || 800;
   const vesAmount = Math.round(TARGET_USDT * refRate);
+  // Igual para COP: sin monto entraban ofertas con mínimos de millones de pesos.
+  const copAmount = prev?.cop_venta ? Math.round(TARGET_USDT * prev.cop_venta) : null;
 
   // consultas en paralelo
   const [bcvData, bcvDirect, vesVentaP2P, vesCompraP2P, copVentaP2P, copCompraP2P, copOficial, paralelo, euro, bankBreakdown] =
@@ -531,8 +577,8 @@ async function main() {
       fetchBCVDirect(),
       binanceP2P("VES", "BUY", vesAmount),
       binanceP2P("VES", "SELL", vesAmount),
-      binanceP2P("COP", "BUY"),
-      binanceP2P("COP", "SELL"),
+      binanceP2P("COP", "BUY", copAmount),
+      binanceP2P("COP", "SELL", copAmount),
       fetchCOPoficial(),
       fetchParaleloVES(),
       fetchEuro(),
