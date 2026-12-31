@@ -1109,7 +1109,7 @@ function setupCamara() {
     const conTeclado = e.detail === 0;
     _camara ||= new Promise((ok, mal) => {
       const s = document.createElement("script");
-      s.src = "camara.js?v=69";
+      s.src = "camara.js?v=73";
       s.onload = ok;
       s.onerror = () => { s.remove(); mal(); };
       document.head.appendChild(s);

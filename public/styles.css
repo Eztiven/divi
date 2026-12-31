@@ -115,7 +115,10 @@ small { font-size: 13px; color: var(--texto-2); }
 .marca-usdt { fill: var(--usdt); stroke: var(--usdt); }
 .marca-ivi { fill: var(--texto); stroke: var(--texto); }
 .marca .cinta { fill: none; stroke-width: 32; }
-.fresco { margin-left: auto; font-size: 13px; color: var(--texto-2); }
+/* El dibujo del logo termina justo en la base de sus letras: el navegador apoya la hora en esa
+   misma línea (baseline). La flecha es un dibujo y se baja a mano (.hoy-btn). */
+.app-header h1 { align-self: baseline; margin-top: 12px; }
+.fresco { position: relative; top: -.5px; align-self: baseline; margin-left: auto; font-size: 13px; color: var(--texto-2); }
 
 /* ---------- Navegación: abajo en el teléfono, arriba en pantallas anchas ---------- */
 .tabs {
@@ -218,12 +221,12 @@ small { font-size: 13px; color: var(--texto-2); }
 
 /* ---------- ¿Conviene hoy?: se despliega desde la cabecera ---------- */
 .app-header { position: relative; z-index: 45; }
-.hoy-btn { position: relative; margin-right: -10px; color: var(--texto); }
+.hoy-btn { position: relative; top: 8.3px; margin-right: -10px; color: var(--texto); }
 .hoy-btn[aria-expanded="true"] { background: var(--tramo); color: var(--accion); }
 .hoy-punto { position: absolute; top: 8px; right: 7px; border: 2px solid var(--fondo); border-radius: 50%; box-sizing: content-box; width: 8px; height: 8px; background: var(--accion); }
 .hoy-punto.comprar { background: var(--usdt); }
 .hoy {
-  position: absolute; top: calc(100% - 2px); right: 0; width: min(100%, 380px); padding: 16px; border-radius: 16px;
+  position: absolute; top: calc(100% + 6px); right: 0; width: min(100%, 380px); padding: 16px; border-radius: 16px;
   background: #143335; box-shadow: inset 0 0 0 1px var(--linea), 0 16px 40px rgb(0 0 0 / .5); transform-origin: calc(100% - 14px) 0;
 }
 @media (prefers-reduced-motion: no-preference) { .hoy { animation: hoy-abre .16s ease-out; } }
@@ -388,6 +391,7 @@ small { font-size: 13px; color: var(--texto-2); }
 @media (min-width: 860px) {
   body { position: relative; max-width: 1040px; padding: 0 32px 40px; }
   .app-header { height: 72px; }
+  .app-header h1 { margin-top: 20px; }
   .fresco { margin-left: 6px; }
   .hoy-btn { margin: 0; }
   .hoy { left: 0; right: auto; transform-origin: 200px 0; }
