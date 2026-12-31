@@ -136,10 +136,30 @@ function tasaSiguiente(r) {
   };
 }
 
+// Precio por Pago Móvil para montos pequeños: el que vigilan las alertas, y el respaldo de las cifras
+// si no llegan los precios por método. La gráfica y la señal del día siguen con el del mercado, que tiene todo el historial.
+const conPagoMovil = (r) => r && ({ ...r, ves_venta: r.ves_venta_pm ?? r.ves_venta, ves_compra: r.ves_compra_pm ?? r.ves_compra });
+
+// ---- método de pago en Binance: cada uno paga distinto ----
+let METODO = localStorage.getItem("divi-metodo") || "Todos";
+// Precio de `lado` ("compra" = vender USDT, "venta" = comprar USDT) para cambiar `usdt` dólares.
+// Entre dos montos revisados usa el menor, que paga peor: es mejor que sobre a que falte.
+function precioMetodo(lado, usdt) {
+  const precios = DATA?.metodos?.[METODO]?.[lado], montos = DATA?.montos;
+  if (!precios || !montos) return null;
+  let precio = null;
+  montos.forEach((m, i) => { if (precios[i] != null && (precio == null || m <= usdt)) precio = precios[i]; });
+  return precio;
+}
+const conMetodo = (r, usdt = 1) => {
+  const base = METODO === "Todos" ? r : conPagoMovil(r);
+  return base && { ...base, ves_venta: precioMetodo("venta", usdt) ?? base.ves_venta, ves_compra: precioMetodo("compra", usdt) ?? base.ves_compra };
+};
+
 // Último punto con la tasa elegida ya aplicada. `tasaDe` dice de dónde salió.
 function tasaActual() {
   const h = effHistory();
-  const last = h[h.length - 1];
+  const last = conMetodo(h[h.length - 1]);
   if (TASA.modo === "manual") {
     return { ...last, bcv: TASA.usd, eur_bcv: TASA.eur ?? last.eur_bcv, tasaDe: "manual" };
   }
@@ -205,6 +225,17 @@ async function loadData() {
     } catch (_) { /* intenta el siguiente */ }
   }
   return false;
+}
+
+// Las últimas tasas que guardó sw.js: con ellas la app abre al instante mientras llegan las nuevas.
+async function loadGuardado() {
+  try {
+    const res = await caches.match(new URL(REMOTE_DATA_URL || LOCAL_DATA_URL, location.href).href);
+    const json = res && await res.json();
+    if (DATA || !Array.isArray(json?.history) || !json.history.length) return false;
+    DATA = json;
+    return true;
+  } catch (_) { return false; }   // sin nada guardado o dañado: se espera a internet
 }
 
 // ============ RENDER NUMEROS ============
@@ -740,6 +771,14 @@ function fallarCarga() {
   $("cargaTexto").textContent = "No pudimos cargar las tasas. Revisa tu internet.";
 }
 
+function pintarDatos() {
+  computeEffective();
+  renderNumbers();
+  renderCharts();
+  renderCalc();        // la calculadora también usa la tasa nueva
+}
+let _alDia = false;   // ya terminó la primera consulta a internet
+
 async function refresh(showToast = true) {
   if (_refreshing) return;
   _refreshing = true;
@@ -747,16 +786,14 @@ async function refresh(showToast = true) {
   try {
     const ok = await loadData();
     if (ok) {
-      computeEffective();
-      renderNumbers();
-      renderCharts();
-      renderCalc();        // la calculadora también usa la tasa nueva
+      pintarDatos();
       if (showToast) toast("Datos actualizados");
     } else if (showToast) {
       toast("No se pudieron cargar los datos");   // los refrescos automáticos fallan en silencio
     }
   } finally {
     _refreshing = false;
+    _alDia = true;
     if (DATA) terminarCarga(); else fallarCarga();
   }
 }
@@ -842,7 +879,7 @@ function createAlert() {
   // "1.127,50" o "1.130" se entienden comparando con el valor de hoy. El ahorro es un
   // porcentaje: sin miles, y puede ser 0 o negativo.
   const campo = { venta: "ves_venta", compra: "ves_compra", bcv: "bcv", copventa: "cop_venta", copcompra: "cop_compra" }[metric];
-  const hoy = DATA && DATA.history[DATA.history.length - 1];
+  const hoy = DATA && conPagoMovil(DATA.history[DATA.history.length - 1]);
   const texto = $("alValue").value.trim();
   const value = campo ? leerTasaEscrita(texto, hoy && hoy[campo])
     : /^-?\d+([.,]\d+)?$/.test(texto) ? Number(texto.replace(",", ".")) : null;
@@ -895,23 +932,23 @@ const round2 = (n) => Number(n.toFixed(2));
 // Formatea para escribir en una casilla editable: coma decimal, sin separador de miles.
 const toField = (n, frac = 2) => Number(n.toFixed(frac)).toString().replace(".", ",");
 
-// Lo que calcula la app se muestra con punto de miles ("55.442,58"). Al entrar a editarlo se
-// quita: borrar una cifra de "55.442" dejaría "55.44", que son 55 con 44 céntimos.
+// Al entrar a editar un monto calculado se quitan los ceros de los céntimos ("10.000,00" -> "10.000").
+const paraEditar = (n) => conMiles(toField(n));
 function ponerMonto(el, n) {
   const editando = el === document.activeElement;
   el._monto = n ? n : null;
-  el.value = !n ? "" : editando ? toField(n) : fmt(n);
+  el.value = !n ? "" : editando ? paraEditar(n) : fmt(n);
 }
 function montoEditable(el) {
-  el.addEventListener("focus", () => { if (el._monto && el.value === fmt(el._monto)) el.value = toField(el._monto); });
-  el.addEventListener("blur", () => { if (el._monto && el.value === toField(el._monto)) el.value = fmt(el._monto); });
+  el.addEventListener("focus", () => { if (el._monto && el.value === fmt(el._monto)) el.value = paraEditar(el._monto); });
+  el.addEventListener("blur", () => { if (el._monto && el.value === paraEditar(el._monto)) el.value = fmt(el._monto); });
 }
+
 
 // Quita lo que no es número (letras, espacios, "Bs."), sin tocar puntos ni comas.
 const limpiarMonto = (v) => String(v).replace(/bs\.?/gi, "").replace(/[^\d.,]/g, "");
-// ¿Los separadores tienen sentido? Un decimal, o miles bien agrupados con su decimal.
+// ¿Los separadores tienen sentido? Un decimal, o miles bien agrupados con su decimal. (La usa camara.js.)
 const MONTO_BIEN = /^(\d*[.,]?\d*|\d{1,3}(\.\d{3})+(,\d*|\.)?|\d{1,3}(,\d{3})+(\.\d*|,)?)$/;
-const separadores = (v) => v.replace(/\d/g, "").length;
 
 // Pesos (COP): sin decimales; el punto separa miles mientras se escribe ("3.45" es
 // "3.452" a medio borrar). Los decimales solo pueden venir de algo pegado.
@@ -923,17 +960,43 @@ function copNum(texto) {
   return Math.round(calcNum(s));
 }
 
-// Limpia el campo en vivo conservando la posición del cursor. Un punto o una coma
-// recién tecleados que no caben (como el segundo de "1,5,") se descartan.
-function sanitizeField(el, esCop) {
-  const antes = el._previo || "";
-  let v = limpiarMonto(el.value);
-  const tecleoUno = v.length === antes.length + 1 && separadores(v) > separadores(antes);
-  if (tecleoUno && (esCop ? v.includes(",") : !MONTO_BIEN.test(v))) v = antes;
-  else if (esCop && COP_DECIMAL.test(v)) v = copNum(v) ? fmt(copNum(v), 0) : "";
-  if (v !== el.value) {
-    const pos = Math.max(0, (el.selectionStart ?? v.length) - (el.value.length - v.length));
+// Agrupa los miles de un monto a medio escribir: "10000,5" -> "10.000,5".
+function conMiles(v) {
+  const [entero, ...dec] = v.replace(/\./g, "").split(",");
+  const n = entero.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+$)/g, ".");
+  return dec.length ? `${n},${dec.join("")}` : n;
+}
+
+// Limpia el campo en vivo y le pone el punto de mil mientras se escribe. El punto lo pone la app:
+// si la persona teclea punto o coma es el decimal, salvo que siga con 3 cifras ("10.000" escrito a mano).
+function sanitizeField(el, esCop, e) {
+  const antes = el._previo || "", tecla = e?.data ?? "";
+  const cruda = el.value, corte = el.selectionStart ?? cruda.length;
+  let izq = limpiarMonto(cruda.slice(0, corte)), der = limpiarMonto(cruda.slice(corte)), v;
+  const deGolpe = !e?.inputType || /^insertFrom|Replacement/.test(e.inputType) || tecla.length > 1;
+  if (deGolpe && /[.,]/.test(e?.data ? tecla : izq + der)) {   // pegado o dictado: se lee completo
+    const n = esCop ? copNum(izq + der) : calcNum(izq + der);
+    v = n ? conMiles(toField(n, esCop ? 0 : 2)) : "";
+    der = ""; el._punto = false;
+  } else {
+    if (/^delete/.test(e?.inputType || "") && cruda.length === antes.length - 1 && antes[corte] === "." &&
+        izq + der === antes.slice(0, corte) + antes.slice(corte + 1)) {   // borró el punto de mil: borra la cifra de al lado
+      if (e.inputType === "deleteContentForward") der = der.slice(1); else izq = izq.slice(0, -1);
+    }
+    if (tecla === "." || tecla === ",") {
+      const cabe = !esCop && !(izq.slice(0, -1) + der).includes(",");
+      izq = izq.slice(0, -1) + (cabe ? "," : "");
+      if (cabe) el._punto = tecla === ".";
+    }
+    v = conMiles(izq + der);
+    if (!v.includes(",")) el._punto = false;
+    if (el._punto && /^[1-9][\d.]*,\d{3}$/.test(v)) { v = conMiles(v.replace(",", "")); der = der.replace(",", ""); el._punto = false; }
+  }
+  if (v !== cruda) {
     el.value = v;
+    // el cursor queda con las mismas cifras a su derecha
+    let faltan = der.replace(/\./g, "").length, pos = v.length;
+    while (pos > 0 && faltan > 0) if (v[--pos] !== ".") faltan--;
     try { el.setSelectionRange(pos, pos); } catch (_) {}
   }
   el._previo = v;
@@ -953,7 +1016,7 @@ const calcRow = (label, value, unit, frac = 2, approx = false) =>
 function recalc(source) {
   if (_calcLock || !DATA) return;
   const last = tasaActual();
-  const bcv = last.bcv, ves = last.ves_venta, vesCompra = last.ves_compra, cop = last.cop_venta;
+  const bcv = last.bcv, cop = last.cop_venta;
 
   // todo se convierte pasando por dólares (USD)
   let usd = 0;
@@ -976,6 +1039,8 @@ function recalc(source) {
 
   // la cuenta de abajo: con la casilla vacía se muestra la de 1 dólar
   const n = usd || 1, mia = last.tasaDe === "manual";
+  // el precio depende de cuánto se cambia: al vender, solo los USDT necesarios para pagar al BCV
+  const ves = conMetodo(last, n).ves_venta, vesCompra = conMetodo(last, last.ves_compra ? n * bcv / last.ves_compra : n).ves_compra;
   if (!ves || !bcv || !vesCompra) { pintarGana("Sin precio de Binance por ahora", "--", ""); return; }
   // Lo que ahorra quien tiene dólares: vende en Binance (ves_compra) solo los necesarios para pagar en bolívares al BCV.
   const c2 = (x) => Math.round(x * 100) / 100, vendes = c2(n * bcv / vesCompra), ahorro = c2(c2(n) - vendes);
@@ -989,6 +1054,9 @@ function recalc(source) {
   $("calcFilas").innerHTML =
     calcRow(gana ? "Ahorro en bolívares" : "De más en bolívares", Math.abs(n * (vesCompra - bcv)), "Bs", 2, true) +
     calcRow(`Comprar ${fmt(n)} USDT cuesta`, n * ves, "Bs", 2, true);
+  // sin precio de ese método, las cifras usan el de Pago Móvil: hay que decirlo
+  if ($("calcAviso")) $("calcAviso").textContent = METODO === "Todos" || METODO === "PagoMovil" || precioMetodo("compra", n) ? "Binance es aproximado"
+    : `Sin precio de ${$("metodoSelect").selectedOptions[0].textContent} ahora: usa Pago Móvil`;
   // lo normal, medido con 3 meses de datos: 95 de cada 100 veces varía menos de 1 %
   $("calcMargen").textContent = `Puede variar ± ${fmt(n * vesCompra * 0.01, n * vesCompra >= 1000 ? 0 : 2)} Bs`;
 }
@@ -1022,7 +1090,7 @@ function setupCalc() {
     const el = $(id);
     // lo que había antes de cada cambio (la app también escribe en estas casillas)
     el.addEventListener("beforeinput", () => { el._previo = el.value; });
-    el.addEventListener("input", () => { _calcSource = src; sanitizeField(el, src === "cop"); recalc(src); });
+    el.addEventListener("input", (e) => { _calcSource = src; sanitizeField(el, src === "cop", e); recalc(src); });
     cursorAlFinal(el);
   };
   wire("calcUsd", "usd");
@@ -1041,7 +1109,7 @@ function setupCamara() {
     const conTeclado = e.detail === 0;
     _camara ||= new Promise((ok, mal) => {
       const s = document.createElement("script");
-      s.src = "camara.js?v=63";
+      s.src = "camara.js?v=66";
       s.onload = ok;
       s.onerror = () => { s.remove(); mal(); };
       document.head.appendChild(s);
@@ -1058,6 +1126,8 @@ function clearCalc() {
   // tasa -> automática (la que escribió el usuario queda guardada en su casilla)
   guardarTasa({ modo: "auto" });
   mostrarModoTasa("auto");
+  guardarMetodo("Todos");
+  if ($("metodoSelect")) { $("metodoSelect").value = METODO; pintarSelector($("metodoSelect")); }
   // monto -> 1 dólar (lo inicial); las demás casillas se recalculan solas
   $("calcUsd").value = "1";
   $("calcBs").value = "";
@@ -1065,7 +1135,7 @@ function clearCalc() {
   _calcSource = "usd";
   if (DATA) { computeEffective(); renderNumbers(); renderCharts(); }
   recalc("usd");
-  toast("1 dólar y tasa automática");
+  toast("1 dólar, tasa automática y todos los pagos");
 }
 
 // ============ NOTICIAS ============
@@ -1178,12 +1248,12 @@ function tickCountdown() {
     _esperando = false;
   }
 
-  const hace = upTs ? timeAgo(upTs).replace("hace", "Hace") : "";
+  const hace = !_alDia ? "Actualizando…" : upTs ? timeAgo(upTs).replace("hace", "Hace") : "";
   if ($("fresco").textContent !== hace) $("fresco").textContent = hace;
 
   // Con corridas cada 15 min, si los datos llevan >50 min sin cambiar es que
   // se saltaron varias: avisa y reintenta la carga cada 3 min hasta ponerse al día.
-  const stale = upTs && now - upTs > 50 * 60000;
+  const stale = _alDia && upTs && now - upTs > 50 * 60000;
   const note = $("staleNote");
   if (note) {
     note.hidden = !stale;
@@ -1274,6 +1344,23 @@ function setupSelectores() {
 }
 // Tras cambiar por código el valor o el texto de una opción
 const pintarSelector = (sel) => sel._pintar?.();
+
+// ============ MÉTODO DE PAGO EN BINANCE ============
+function guardarMetodo(m) {
+  METODO = m;
+  localStorage.setItem("divi-metodo", m);
+}
+function setupMetodo() {
+  const sel = $("metodoSelect");
+  if (!sel) return;   // página vieja en caché con este código nuevo
+  if (![...sel.options].some((o) => o.value === METODO)) METODO = "Todos";
+  sel.value = METODO;
+  pintarSelector(sel);
+  sel.addEventListener("change", () => {
+    guardarMetodo(sel.value);
+    if (DATA) { renderNumbers(); renderCalc(); }
+  });
+}
 
 // ============ MODO FIN DE SEMANA / FERIADO ============
 function setupFinde() {
@@ -1487,48 +1574,16 @@ function prefillCalcFromUrl() {
     if (calcBtn) activateTab(calcBtn);
     const field = src === "usd" ? "calcUsd" : src === "bs" ? "calcBs" : "calcCop";
     const el = $(field);
-    if (el) el.value = (typeof toField === "function") ? toField(n, src === "cop" ? 0 : 2) : String(n);
+    if (el) el.value = conMiles(toField(n, src === "cop" ? 0 : 2));
     _calcSource = src;
     recalc(src);
   } catch { /* parámetro inválido: ignorar */ }
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
-  setupTabs();
-  setupRanges();
-  setupHoy();
-  setupAlerts();
-  setupCalc();
-  setupCamara();
-  setupCompra();
-  setupSelectores();
-  setupMoneda();
-  setupFinde();
-  setupTasa();
-  $("newsMas").addEventListener("click", () => { _todasNoticias = true; renderNews(); });
-  $("newsRefresh").addEventListener("click", () => { loadNews(); toast("Noticias actualizadas"); });
-  $("refreshBtn").addEventListener("click", clearCalc);   // Limpiar (los datos se refrescan solos)
-  document.fonts?.ready.then(() => { if (DATA) renderCharts(); });   // las gráficas no se redibujan solas al llegar la letra
-  $("cargaReintentar").addEventListener("click", () => refresh(false));
-  addEventListener("online", () => { if (!DATA) refresh(false); });
-  await refresh(false);
-  renderCalc();
-  prefillCalcFromUrl();
-  await loadAlerts();
-
-  // contador de próxima actualización (tic cada segundo)
-  tickCountdown();
-  setInterval(tickCountdown, 1000);
-
-  // un único handler al volver a la app: refresca datos y revisa nueva versión
-  let _swCheckUpdate = null;
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
-    refresh(false);
-    if (_swCheckUpdate) _swCheckUpdate();
-  });
-
-  // service worker + aviso de nueva versión de la app
+// service worker + aviso de nueva versión. Se llama apenas hay tasas en pantalla y sin esperar lo
+// demás: es lo que deja la app guardada para abrir al instante la próxima vez.
+let _swCheckUpdate = null;
+function registrarSW() {
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").then((reg) => {
       // ¿quedó una versión nueva ya instalada esperando? (la app estuvo cerrada)
@@ -1546,4 +1601,50 @@ document.addEventListener("DOMContentLoaded", async () => {
       setInterval(_swCheckUpdate, 30 * 60000);
     }).catch(() => {});
   }
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  setupTabs();
+  setupRanges();
+  setupHoy();
+  setupAlerts();
+  setupCalc();
+  setupCamara();
+  setupCompra();
+  setupSelectores();
+  setupMoneda();
+  setupMetodo();
+  setupFinde();
+  setupTasa();
+  $("newsMas").addEventListener("click", () => { _todasNoticias = true; renderNews(); });
+  $("newsRefresh").addEventListener("click", () => { loadNews(); toast("Noticias actualizadas"); });
+  $("refreshBtn").addEventListener("click", clearCalc);   // Limpiar (los datos se refrescan solos)
+  document.fonts?.ready.then(() => { if (DATA) renderCharts(); });   // las gráficas no se redibujan solas al llegar la letra
+  $("cargaReintentar").addEventListener("click", () => refresh(false));
+  addEventListener("online", () => { if (!DATA) refresh(false); });
+  if (await loadGuardado()) {
+    pintarDatos();
+    terminarCarga();
+    tickCountdown();   // dice «Actualizando…» hasta que lleguen las nuevas
+    prefillCalcFromUrl();
+    registrarSW();
+    await refresh(false);
+  } else {
+    await refresh(false);
+    registrarSW();
+    renderCalc();
+    prefillCalcFromUrl();
+  }
+  tickCountdown();
+  await loadAlerts();
+
+  // contador de próxima actualización (tic cada segundo)
+  setInterval(tickCountdown, 1000);
+
+  // un único handler al volver a la app: refresca datos y revisa nueva versión
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    refresh(false);
+    if (_swCheckUpdate) _swCheckUpdate();
+  });
 });

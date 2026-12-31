@@ -18,11 +18,11 @@
   <link rel="preload" href="vendor/fuentes/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" as="image" href="monedas/bs-a.webp?v=1" />
   <link rel="preload" as="image" href="monedas/usd-a.webp?v=1" />
-  <link rel="stylesheet" href="styles.css?v=63" />
+  <link rel="stylesheet" href="styles.css?v=66" />
   <script defer src="vendor/chart.umd.min.js"></script>
-  <script defer src="dias.js?v=63"></script>
-  <script defer src="compra.js?v=63"></script>
-  <script defer src="app.js?v=63"></script>
+  <script defer src="dias.js?v=66"></script>
+  <script defer src="compra.js?v=66"></script>
+  <script defer src="app.js?v=66"></script>
 </head>
 <body>
   <svg width="0" height="0" class="iconos" aria-hidden="true">
@@ -99,7 +99,7 @@
           <div class="acciones">
             <button type="button" class="link-btn" id="camAbrir" aria-label="Leer un precio con la cámara"><svg class="ico" aria-hidden="true"><use href="#i-camara"></use></svg>Cámara</button>
             <button type="button" class="link-btn" id="compraAbrir" aria-expanded="false" aria-controls="compra"><svg class="ico" aria-hidden="true"><use href="#i-sumar"></use></svg><span id="compraNombre">Mi compra</span></button>
-            <button type="button" class="link-btn suave" id="refreshBtn" aria-label="Limpiar: volver a 1 dólar y tasa automática">Limpiar</button>
+            <button type="button" class="link-btn suave" id="refreshBtn" aria-label="Limpiar: volver a 1 dólar, tasa automática y todos los pagos">Limpiar</button>
           </div>
         </div>
 
@@ -134,7 +134,17 @@
             <div class="br-barra" aria-hidden="true"><i class="br-usdt"></i></div>
           </div>
           <div class="filas" id="calcFilas"></div>
-          <p class="info margen"><span>Binance es aproximado</span><span id="calcMargen"></span></p>
+          <div class="field"><span id="metodoSelectNombre">Pago en Binance</span>
+            <select id="metodoSelect" aria-labelledby="metodoSelectNombre">
+              <option value="Todos">Todos</option>
+              <option value="PagoMovil">Pago Móvil</option>
+              <option value="BancoDeVenezuela">Banco de Venezuela</option>
+              <option value="Banesco">Banesco</option>
+              <option value="Mercantil">Mercantil</option>
+              <option value="Provincial">Provincial</option>
+            </select>
+          </div>
+          <p class="info margen"><span id="calcAviso">Binance es aproximado</span><span id="calcMargen"></span></p>
         </div>
       </div>
     </section>
