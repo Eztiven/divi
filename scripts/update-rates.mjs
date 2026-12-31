@@ -138,19 +138,65 @@ function cleanP2PPrice(data, transAmount = null) {
 //   transAmount (fiat, opcional) -> solo ofertas que aceptan ese monto, así el precio
 //     refleja lo que de verdad consigue alguien que cambia un monto típico (no las
 //     mejores ofertas con mínimos enormes que un usuario normal no puede usar).
-async function binanceP2P(fiat, tradeType, transAmount = null) {
+async function binanceP2P(fiat, tradeType, transAmount = null, { payTypes = [], resumen = cleanP2PPrice } = {}) {
   try {
-    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 20, payTypes: [], publisherType: null };
+    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 20, payTypes, publisherType: null };
     if (transAmount) body.transAmount = String(transAmount);
     const json = await getJSON(
       "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
     );
-    return cleanP2PPrice(json?.data, transAmount);
+    return resumen(json?.data, transAmount);
   } catch (e) {
     console.warn(`  ! Binance P2P ${fiat}/${tradeType} fallo: ${e.message}`);
     return null;
   }
+}
+
+// Lo que de verdad consigue quien cambia poco: la oferta TÍPICA (mediana) para cada método de pago
+// y cada monto. Las 3 mejores del mercado suelen ser de un solo banco y pagan ~2 % más que Pago Móvil.
+// Los nombres son los de Binance; la app los muestra en el selector «Método de pago» (index.html).
+const METODOS = ["PagoMovil", "BancoDeVenezuela", "Banesco", "Mercantil", "Provincial"];
+const MONTOS_USDT = [5, 10, 15, 20, 25, 30, 35];
+const METODO_VENCE_MS = 6 * 3600 * 1000;   // si un método deja de responder, su último precio sirve 6 horas
+function precioTipico(data, transAmount) {
+  return median((data || [])
+    .filter((d) => !isPromoOrRestricted(d?.adv, transAmount))
+    .map((d) => Number(d?.adv?.price))
+    .filter((n) => Number.isFinite(n) && n > 0));
+}
+// { PagoMovil: { t, compra: [un precio por monto], venta: [...] }, ... }
+// Una consulta a la vez: con varias juntas Binance responde 429 (demasiadas peticiones).
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+async function fetchMetodos(refRate, previos = {}) {
+  const out = {};
+  let seguidas = 0;   // tras 3 fallas seguidas Binance está caído: no se insiste
+  for (const metodo of METODOS) {
+    const previo = Date.now() - Date.parse(previos[metodo]?.t) < METODO_VENCE_MS ? previos[metodo] : null;
+    const m = { t: new Date().toISOString(), compra: [], venta: [] };
+    let nuevos = 0;
+    for (const [lado, tradeType] of [["compra", "SELL"], ["venta", "BUY"]]) {
+      for (const [i, u] of MONTOS_USDT.entries()) {
+        const pedir = () => binanceP2P("VES", tradeType, Math.round(u * refRate), { payTypes: [metodo], resumen: precioTipico });
+        let precio = seguidas < 3 ? await pedir() : null;
+        if (precio == null && seguidas < 3) { await pausa(1500); precio = await pedir(); }
+        if (precio != null) { nuevos++; seguidas = 0; } else seguidas++;
+        m[lado].push(precio == null ? previo?.[lado]?.[i] ?? null : Number(precio.toFixed(2)));
+        if (seguidas < 3) await pausa(100);
+      }
+    }
+    if (!nuevos) { if (previo) out[metodo] = previo; }   // no respondió: conserva su hora, para que venza
+    else if (m.compra.some((n) => n != null) && m.venta.some((n) => n != null)) out[metodo] = m;
+  }
+  return out;
+}
+// El peor precio entre los montos: es mejor que sobren bolívares a que falten.
+const peorCompra = (m) => (m ? Math.min(...m.compra.filter((n) => n != null)) : null);
+const peorVenta = (m) => (m ? Math.max(...m.venta.filter((n) => n != null)) : null);
+// Si esta vez no hubo Pago Móvil, mueve el último conocido tanto como se movió el mercado.
+function conRespaldoPm(precio, mercado, prevPm, prevMercado) {
+  const v = precio ?? (mercado && prevPm && prevMercado ? prevPm * (mercado / prevMercado) : null);
+  return v == null ? null : Number(v.toFixed(4));
 }
 
 // "612,43320000" -> 612.4332 (coma decimal, punto de miles)
@@ -288,9 +334,9 @@ function ahorroPct(bcv, binance) {
 // Metricas que el usuario puede vigilar. get(entry) saca el valor del punto actual.
 const METRICS = {
   bcv:       { label: "BCV oficial",           unit: "Bs",  frac: 2, get: (e) => e.bcv },
-  venta:     { label: "Binance venta (Bs)",    unit: "Bs",  frac: 2, get: (e) => e.ves_venta },
-  compra:    { label: "Binance compra (Bs)",   unit: "Bs",  frac: 2, get: (e) => e.ves_compra },
-  ahorro:    { label: "Ahorro BCV vs Binance", unit: "%",   frac: 2, get: (e) => ahorroPct(e.bcv, e.ves_compra) },
+  venta:     { label: "Binance venta (Bs)",    unit: "Bs",  frac: 2, get: (e) => e.ves_venta_pm ?? e.ves_venta },
+  compra:    { label: "Binance compra (Bs)",   unit: "Bs",  frac: 2, get: (e) => e.ves_compra_pm ?? e.ves_compra },
+  ahorro:    { label: "Ahorro BCV vs Binance", unit: "%",   frac: 2, get: (e) => ahorroPct(e.bcv, e.ves_compra_pm ?? e.ves_compra) },
   copventa:  { label: "Binance venta (COP)",   unit: "COP", frac: 0, get: (e) => e.cop_venta },
   copcompra: { label: "Binance compra (COP)",  unit: "COP", frac: 0, get: (e) => e.cop_compra },
 };
@@ -577,6 +623,7 @@ async function main() {
       fetchParaleloVES(),
       fetchEuro(),
     ]);
+  const metodos = await fetchMetodos(refRate, store.metodos);   // después, para no quitarle cupo a lo principal
 
   // arma el punto (con respaldos)
   const ves_venta = vesVentaP2P ?? paralelo ?? prev?.ves_venta ?? null;
@@ -595,6 +642,10 @@ async function main() {
     bcv_next_date: bcvDirect.usd.date ?? prev?.bcv_next_date ?? null,
     ves_venta: ves_venta == null ? null : Number(ves_venta.toFixed(4)),
     ves_compra: ves_compra == null ? null : Number(ves_compra.toFixed(4)),
+    // precio por Pago Móvil para montos pequeños: el de las alertas (la app usa store.metodos).
+    // ves_venta y ves_compra siguen igual para no cortar las gráficas ni la señal del día.
+    ves_venta_pm: conRespaldoPm(peorVenta(metodos.PagoMovil), ves_venta, prev?.ves_venta_pm, prev?.ves_venta),
+    ves_compra_pm: conRespaldoPm(peorCompra(metodos.PagoMovil), ves_compra, prev?.ves_compra_pm, prev?.ves_compra),
     cop_venta: cop_venta == null ? null : Number(cop_venta.toFixed(2)),
     cop_compra: cop_compra == null ? null : Number(cop_compra.toFixed(2)),
     cop_oficial: copOficial ?? prev?.cop_oficial ?? null,
@@ -613,6 +664,8 @@ async function main() {
     store.history = store.history.slice(-MAX_POINTS);
   }
   store.updatedAt = now;
+  store.montos = MONTOS_USDT;
+  store.metodos = metodos;   // solo el precio de ahora: no va al historial
   store.note = "Datos reales generados por scripts/update-rates.mjs (cron horario).";
 
   fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 0) + "\n");
