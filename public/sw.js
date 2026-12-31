@@ -3,12 +3,12 @@
  * - Los datos (history.json) van "network-first" para mostrar siempre lo mas fresco.
  */
 // Al publicar: subir este número y el ?v= de app.js y styles.css (aquí y en index.html).
-const CACHE = "divi-v46";
+const CACHE = "divi-v47";
 const SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=46",
-  "./app.js?v=46",
+  "./styles.css?v=47",
+  "./app.js?v=47",
   "./vendor/chart.umd.min.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png?v=3",

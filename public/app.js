@@ -783,8 +783,14 @@ function sendBotCommand(cmd, note) {
 function createAlert() {
   const metric = $("alMetric").value;
   const op = $("alOp").value;            // "mayor" | "menor"
-  const value = parseFloat(String($("alValue").value).replace(",", "."));
-  if (!Number.isFinite(value)) { toast("Escribe un valor válido"); return; }
+  // "1.127,50" o "1.130" se entienden comparando con el valor de hoy. El ahorro es un
+  // porcentaje: sin miles, y puede ser 0 o negativo.
+  const campo = { venta: "ves_venta", compra: "ves_compra", bcv: "bcv", copventa: "cop_venta", copcompra: "cop_compra" }[metric];
+  const hoy = DATA && DATA.history[DATA.history.length - 1];
+  const texto = $("alValue").value.trim();
+  const value = campo ? leerTasaEscrita(texto, hoy && hoy[campo])
+    : /^-?\d+([.,]\d+)?$/.test(texto) ? Number(texto.replace(",", ".")) : null;
+  if (value == null) { toast("Escribe un valor válido"); return; }
   sendBotCommand(`/alerta ${metric} ${op} ${value}`, "Abriendo Telegram con tu alerta…");
   $("alHint").textContent = "Enviado. Aparecerá en la lista tras la próxima revisión (hasta 1 h).";
 }
@@ -805,38 +811,54 @@ function setupAlerts() {
 // ============ CALCULADORA (casillas enlazadas) ============
 let _calcLock = false;   // evita bucles al rellenar las casillas
 const MAX_FIELD_VALUE = 99999999;   // tope del monto en dólares (Bs y pesos derivan de él)
-// Acepta "554,43", "554.43" y "55.442,58" (formato venezolano con miles).
-function calcNum(s) {
-  s = String(s).trim().replace(/\s/g, "");
-  if (!s) return 0;
-  if (s.includes(",") && s.includes(".")) s = s.replace(/\./g, "").replace(",", ".");
-  else if (s.includes(",")) s = s.replace(",", ".");
-  const n = parseFloat(s);
-  return Number.isFinite(n) ? n : 0;
+// Lee un monto en dólares o bolívares: "554,43", "554.43", "55.442,58", "1,014.42".
+//  - Con punto y coma, el último que aparece es el decimal y el otro son miles.
+//  - Uno solo repetido ("1.234.567") son miles.
+//  - Un único punto con 3 cifras detrás ("1.500") son miles, como se escribe aquí.
+//    La coma sola siempre es decimal.
+function calcNum(texto) {
+  const s = String(texto).replace(/[^\d.,]/g, "").replace(/[.,]+$/, "");
+  const sep = Math.max(s.lastIndexOf(","), s.lastIndexOf("."));
+  if (sep === -1) return Number(s) || 0;
+  const ambos = s.includes(",") && s.includes(".");
+  const repetido = !ambos && s.indexOf(s[sep]) !== sep;
+  if (repetido || /^[1-9]\d{0,2}\.\d{3}$/.test(s)) return Number(s.replace(/[.,]/g, "")) || 0;
+  return Number(s.slice(0, sep).replace(/[.,]/g, "") + "." + s.slice(sep + 1)) || 0;
 }
 const round2 = (n) => Number(n.toFixed(2));
 // Formatea para escribir en una casilla editable: coma decimal, sin separador de miles.
 const toField = (n, frac = 2) => Number(n.toFixed(frac)).toString().replace(".", ",");
 
-// Deja solo dígitos y UN único separador decimal (quita comas/puntos de más).
-function sanitizeNum(v) {
-  v = String(v).replace(/[^\d.,]/g, "");
-  const i = v.search(/[.,]/);
-  if (i === -1) return v;
-  return v.slice(0, i + 1) + v.slice(i + 1).replace(/[.,]/g, "");
-}
-// Pesos (COP): solo dígitos y punto de mil (NO coma, sin decimales).
-const sanitizeCop = (v) => String(v).replace(/[^\d.]/g, "");
-const copNum = (s) => parseInt(String(s).replace(/\D/g, ""), 10) || 0;
+// Quita lo que no es número (letras, espacios, "Bs."), sin tocar puntos ni comas.
+const limpiarMonto = (v) => String(v).replace(/bs\.?/gi, "").replace(/[^\d.,]/g, "");
+// ¿Los separadores tienen sentido? Un decimal, o miles bien agrupados con su decimal.
+const MONTO_BIEN = /^(\d*[.,]?\d*|\d{1,3}(\.\d{3})+(,\d*|\.)?|\d{1,3}(,\d{3})+(\.\d*|,)?)$/;
+const separadores = (v) => v.replace(/\d/g, "").length;
 
-// Limpia el campo en vivo conservando la posición del cursor.
-function sanitizeField(el, fn = sanitizeNum) {
-  const clean = fn(el.value);
-  if (clean === el.value) return;
-  const diff = el.value.length - clean.length;
-  const pos = Math.max(0, (el.selectionStart || clean.length) - diff);
-  el.value = clean;
-  try { el.setSelectionRange(pos, pos); } catch (_) {}
+// Pesos (COP): sin decimales; el punto separa miles mientras se escribe ("3.45" es
+// "3.452" a medio borrar). Los decimales solo pueden venir de algo pegado.
+const COP_DECIMAL = /,|^\d{4,}\.\d{1,2}$/;
+function copNum(texto) {
+  const s = String(texto).replace(/[^\d.,]/g, "");
+  if (!COP_DECIMAL.test(s)) return Number(s.replace(/\./g, "")) || 0;
+  if (/^\d{1,3}(,\d{3})+$/.test(s)) return Number(s.replace(/,/g, ""));   // miles con coma
+  return Math.round(calcNum(s));
+}
+
+// Limpia el campo en vivo conservando la posición del cursor. Un punto o una coma
+// recién tecleados que no caben (como el segundo de "1,5,") se descartan.
+function sanitizeField(el, esCop) {
+  const antes = el._previo || "";
+  let v = limpiarMonto(el.value);
+  const tecleoUno = v.length === antes.length + 1 && separadores(v) > separadores(antes);
+  if (tecleoUno && (esCop ? v.includes(",") : !MONTO_BIEN.test(v))) v = antes;
+  else if (esCop && COP_DECIMAL.test(v)) v = copNum(v) ? fmt(copNum(v), 0) : "";
+  if (v !== el.value) {
+    const pos = Math.max(0, (el.selectionStart ?? v.length) - (el.value.length - v.length));
+    el.value = v;
+    try { el.setSelectionRange(pos, pos); } catch (_) {}
+  }
+  el._previo = v;
 }
 
 // Al enfocar una casilla, deja el cursor al final (facilita borrar/editar).
@@ -895,14 +917,16 @@ let _calcSource = "usd";   // última casilla que editó el usuario
 function renderCalc() { recalc(_calcSource); }   // refresco al abrir la pestaña / cargar datos
 
 function setupCalc() {
-  const wire = (id, src, fn) => {
+  const wire = (id, src) => {
     const el = $(id);
-    el.addEventListener("input", () => { _calcSource = src; sanitizeField(el, fn); recalc(src); });
+    // lo que había antes de cada cambio (la app también escribe en estas casillas)
+    el.addEventListener("beforeinput", () => { el._previo = el.value; });
+    el.addEventListener("input", () => { _calcSource = src; sanitizeField(el, src === "cop"); recalc(src); });
     cursorAlFinal(el);
   };
-  wire("calcUsd", "usd", sanitizeNum);
-  wire("calcBs", "bs", sanitizeNum);
-  wire("calcCop", "cop", sanitizeCop);   // pesos: solo dígitos y punto de mil
+  wire("calcUsd", "usd");
+  wire("calcBs", "bs");
+  wire("calcCop", "cop");   // pesos: solo dígitos y punto de mil
 }
 
 // "Limpiar" (botón ↺ del header): vuelve al estado inicial — 1 dólar de referencia
