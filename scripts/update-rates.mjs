@@ -138,9 +138,9 @@ function cleanP2PPrice(data, transAmount = null) {
 //   transAmount (fiat, opcional) -> solo ofertas que aceptan ese monto, así el precio
 //     refleja lo que de verdad consigue alguien que cambia un monto típico (no las
 //     mejores ofertas con mínimos enormes que un usuario normal no puede usar).
-async function binanceP2P(fiat, tradeType, transAmount = null, { payTypes = [], resumen = cleanP2PPrice } = {}) {
+async function binanceP2P(fiat, tradeType, transAmount = null, { payTypes = [], publisherType = null, resumen = cleanP2PPrice } = {}) {
   try {
-    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 20, payTypes, publisherType: null };
+    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 20, payTypes, publisherType };
     if (transAmount) body.transAmount = String(transAmount);
     const json = await getJSON(
       "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
@@ -153,9 +153,10 @@ async function binanceP2P(fiat, tradeType, transAmount = null, { payTypes = [], 
   }
 }
 
-// Lo que de verdad consigue quien cambia poco: la oferta TÍPICA (mediana) para cada método de pago
-// y cada monto. Las 3 mejores del mercado suelen ser de un solo banco y pagan ~2 % más que Pago Móvil.
-// Los nombres son los de Binance; la app los muestra en el selector «Método de pago» (index.html).
+// Lo que de verdad consigue quien cambia poco: la mediana de las primeras 5 ofertas de
+// COMERCIANTES VERIFICADOS para cada método de pago y monto. Los usuarios sin verificar
+// ofrecen más, pero no salen con ese filtro. Las 3 mejores del mercado suelen ser de un solo banco y pagan ~2 % más que Pago Móvil.
+// Los nombres son los de Binance; la app los muestra en el selector «Pago en Binance» (index.html).
 // "Todos" es Binance sin filtrar por método.
 const METODOS = ["Todos", "PagoMovil", "BancoDeVenezuela", "Banesco", "Mercantil", "Provincial"];
 const MONTOS_USDT = [5, 10, 15, 20, 25, 30, 35];
@@ -164,7 +165,8 @@ function precioTipico(data, transAmount) {
   return median((data || [])
     .filter((d) => !isPromoOrRestricted(d?.adv, transAmount))
     .map((d) => Number(d?.adv?.price))
-    .filter((n) => Number.isFinite(n) && n > 0));
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .slice(0, 5));   // vienen de mejor a peor
 }
 // { PagoMovil: { t, compra: [un precio por monto], venta: [...] }, ... }
 // Una consulta a la vez: con varias juntas Binance responde 429 (demasiadas peticiones).
@@ -178,7 +180,7 @@ async function fetchMetodos(refRate, previos = {}) {
     let nuevos = 0;
     for (const [lado, tradeType] of [["compra", "SELL"], ["venta", "BUY"]]) {
       for (const [i, u] of MONTOS_USDT.entries()) {
-        const pedir = () => binanceP2P("VES", tradeType, Math.round(u * refRate), { payTypes: metodo === "Todos" ? [] : [metodo], resumen: precioTipico });
+        const pedir = () => binanceP2P("VES", tradeType, Math.round(u * refRate), { payTypes: metodo === "Todos" ? [] : [metodo], publisherType: "merchant", resumen: precioTipico });
         let precio = seguidas < 3 ? await pedir() : null;
         if (precio == null && seguidas < 3) { await pausa(1500); precio = await pedir(); }
         if (precio != null) { nuevos++; seguidas = 0; } else seguidas++;
