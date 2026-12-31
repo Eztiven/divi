@@ -156,7 +156,8 @@ async function binanceP2P(fiat, tradeType, transAmount = null, { payTypes = [], 
 // Lo que de verdad consigue quien cambia poco: la oferta TÍPICA (mediana) para cada método de pago
 // y cada monto. Las 3 mejores del mercado suelen ser de un solo banco y pagan ~2 % más que Pago Móvil.
 // Los nombres son los de Binance; la app los muestra en el selector «Método de pago» (index.html).
-const METODOS = ["PagoMovil", "BancoDeVenezuela", "Banesco", "Mercantil", "Provincial"];
+// "Todos" es Binance sin filtrar por método.
+const METODOS = ["Todos", "PagoMovil", "BancoDeVenezuela", "Banesco", "Mercantil", "Provincial"];
 const MONTOS_USDT = [5, 10, 15, 20, 25, 30, 35];
 const METODO_VENCE_MS = 6 * 3600 * 1000;   // si un método deja de responder, su último precio sirve 6 horas
 function precioTipico(data, transAmount) {
@@ -177,7 +178,7 @@ async function fetchMetodos(refRate, previos = {}) {
     let nuevos = 0;
     for (const [lado, tradeType] of [["compra", "SELL"], ["venta", "BUY"]]) {
       for (const [i, u] of MONTOS_USDT.entries()) {
-        const pedir = () => binanceP2P("VES", tradeType, Math.round(u * refRate), { payTypes: [metodo], resumen: precioTipico });
+        const pedir = () => binanceP2P("VES", tradeType, Math.round(u * refRate), { payTypes: metodo === "Todos" ? [] : [metodo], resumen: precioTipico });
         let precio = seguidas < 3 ? await pedir() : null;
         if (precio == null && seguidas < 3) { await pausa(1500); precio = await pedir(); }
         if (precio != null) { nuevos++; seguidas = 0; } else seguidas++;
