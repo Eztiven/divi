@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
+import "../public/dias.js";   // deja globalThis.DiviDias: la misma regla que usa la app
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_FILE = path.join(__dirname, "..", "public", "data", "history.json");
@@ -150,44 +151,6 @@ async function binanceP2P(fiat, tradeType, transAmount = null) {
     console.warn(`  ! Binance P2P ${fiat}/${tradeType} fallo: ${e.message}`);
     return null;
   }
-}
-
-// Bancos venezolanos que ofrecemos en el selector (identifier de Binance P2P).
-const BANKS = ["Banesco", "Mercantil", "Provincial", "BancoDeVenezuela", "Bancamiga", "PagoMovil"];
-
-// Promedio de precio de las ofertas P2P filtradas por UN banco concreto (y monto).
-async function binanceP2PAvgBank(fiat, tradeType, payType, transAmount = null) {
-  try {
-    const body = { fiat, asset: "USDT", tradeType, page: 1, rows: 20, payTypes: [payType], publisherType: null };
-    if (transAmount) body.transAmount = String(transAmount);
-    const json = await getJSON(
-      "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
-      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
-    );
-    return cleanP2PPrice(json?.data, transAmount);
-  } catch (e) {
-    console.warn(`  ! Binance P2P ${payType}/${tradeType} fallo: ${e.message}`);
-    return null;
-  }
-}
-
-// Desglose por banco: { Banesco: {v: ventaProm, c: compraProm}, ... }
-//   v = BUY  (a como TÚ compras USDT  = "venta" del dólar)
-//   c = SELL (a como TÚ vendes USDT   = "compra" del dólar)
-//   transAmount (fiat) -> filtra por un monto típico (ver binanceP2P)
-async function fetchBankBreakdown(fiat = "VES", transAmount = null) {
-  const out = {};
-  await Promise.all(BANKS.map(async (b) => {
-    const [v, c] = await Promise.all([
-      binanceP2PAvgBank(fiat, "BUY", b, transAmount),
-      binanceP2PAvgBank(fiat, "SELL", b, transAmount),
-    ]);
-    if (v == null && c == null) return;
-    out[b] = {};
-    if (v != null) out[b].v = Number(v.toFixed(2));
-    if (c != null) out[b].c = Number(c.toFixed(2));
-  }));
-  return out;
 }
 
 // "612,43320000" -> 612.4332 (coma decimal, punto de miles)
@@ -327,7 +290,7 @@ const METRICS = {
   bcv:       { label: "BCV oficial",           unit: "Bs",  frac: 2, get: (e) => e.bcv },
   venta:     { label: "Binance venta (Bs)",    unit: "Bs",  frac: 2, get: (e) => e.ves_venta },
   compra:    { label: "Binance compra (Bs)",   unit: "Bs",  frac: 2, get: (e) => e.ves_compra },
-  ahorro:    { label: "Ahorro BCV vs Binance", unit: "%",   frac: 2, get: (e) => ahorroPct(e.bcv, e.ves_venta) },
+  ahorro:    { label: "Ahorro BCV vs Binance", unit: "%",   frac: 2, get: (e) => ahorroPct(e.bcv, e.ves_compra) },
   copventa:  { label: "Binance venta (COP)",   unit: "COP", frac: 0, get: (e) => e.cop_venta },
   copcompra: { label: "Binance compra (COP)",  unit: "COP", frac: 0, get: (e) => e.cop_compra },
 };
@@ -362,6 +325,7 @@ const HELP =
   "/alerta ahorro mayor 26  (avisa si el ahorro ≥ 26%)\n\n" +
   "Puedes vigilar: venta, compra, bcv, ahorro, copventa, copcompra\n\n" +
   "/lista — ver tus alertas\n" +
+  "/dia comprar off — apagar el aviso de buen día para comprar (o vender, on)\n" +
   "/borrar 1 — borrar la número 1\n" +
   "/activar 1 — reactivar la número 1\n" +
   "/avisos off — silenciar todo · /avisos on — reactivar";
@@ -394,6 +358,16 @@ function handleCommand(text, store) {
   }
   if (cmd === "/silenciar") { store.notify = false; return "🔕 Notificaciones DESACTIVADAS. Reactiva con /avisos on."; }
 
+  if (cmd === "/dia") {
+    const cual = (parts[1] || "").toLowerCase(), v = (parts[2] || "").toLowerCase();
+    if (!["comprar", "vender"].includes(cual) || !["on", "off"].includes(v)) {
+      return "No entendí. Formato: /dia comprar on  o  /dia vender off";
+    }
+    store.dias = store.dias || {};
+    store.dias[cual] = { ...store.dias[cual], on: v === "on" };
+    return `Aviso de buen día para ${cual} dólares: ${v === "on" ? "activado" : "apagado"}.`;
+  }
+
   if (["/borrar", "/del"].includes(cmd)) {
     const n = parseInt(parts[1], 10);
     if (!Number.isInteger(n) || n < 1 || n > store.alerts.length) return "Número inválido. Mira /lista.";
@@ -425,8 +399,19 @@ function handleCommand(text, store) {
   return null; // no es un comando que manejemos
 }
 
+// Texto del aviso de buen día (d viene de DiviDias.evaluar).
+function mensajeDia(cual, d, entry) {
+  const consejo = cual === "vender"
+    ? "La brecha está alta: vende dólares y haz tus compras en bolívares, al BCV."
+    : "La brecha está baja: conviene más comprar dólares que comprar al BCV.";
+  return `<b>Buen día para ${cual} dólares</b>\n\n${consejo}\n\n` +
+    `Brecha de hoy: <b>${nf(d.brecha, 1)} %</b>. Promedio de 7 días: ${nf(d.promedio, 1)} %.\n` +
+    `BCV: ${nf(entry.bcv)} Bs. En Binance te dan ${nf(entry.ves_compra)} Bs.\n\n` +
+    `<i>Es una recomendación según la última semana, no una predicción.</i>`;
+}
+
 // Lee comandos del bot, evalua las alertas contra el punto actual y avisa.
-async function processAlerts(entry, movementMsg) {
+async function processAlerts(entry, movementMsg, history) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
 
@@ -470,6 +455,15 @@ async function processAlerts(entry, movementMsg) {
 
   // 3) aviso de movimiento horario (lo decide main)
   if (movementMsg) await sendTelegram(movementMsg, chatId);
+
+  // 3b) buen día para comprar / vender
+  store.dias = store.dias || {};
+  const senal = DiviDias.evaluar(history);
+  for (const cual of ["comprar", "vender"]) {
+    const memo = (store.dias[cual] = store.dias[cual] || { on: true });
+    if (memo.on === false) continue;
+    if (DiviDias.tocaAvisar(senal, cual, memo, Date.now())) await sendTelegram(mensajeDia(cual, senal, entry), chatId);
+  }
 
   // 4) evaluar alertas: dispara y desactiva (avisa una vez)
   let fired = 0;
@@ -571,7 +565,7 @@ async function main() {
   const copAmount = prev?.cop_venta ? Math.round(TARGET_USDT * prev.cop_venta) : null;
 
   // consultas en paralelo
-  const [bcvData, bcvDirect, vesVentaP2P, vesCompraP2P, copVentaP2P, copCompraP2P, copOficial, paralelo, euro, bankBreakdown] =
+  const [bcvData, bcvDirect, vesVentaP2P, vesCompraP2P, copVentaP2P, copCompraP2P, copOficial, paralelo, euro] =
     await Promise.all([
       fetchBCV(),
       fetchBCVDirect(),
@@ -582,7 +576,6 @@ async function main() {
       fetchCOPoficial(),
       fetchParaleloVES(),
       fetchEuro(),
-      fetchBankBreakdown("VES", vesAmount),
     ]);
 
   // arma el punto (con respaldos)
@@ -607,14 +600,13 @@ async function main() {
     cop_oficial: copOficial ?? prev?.cop_oficial ?? null,
     eur_bcv: euro.bcv != null ? Number(euro.bcv.toFixed(4)) : (bcvDirect.eur.value ?? prev?.eur_bcv ?? null),
     eur_bcv_next: bcvDirect.eur.value != null ? Number(bcvDirect.eur.value.toFixed(4)) : (prev?.eur_bcv_next ?? null),
-    // promedio de Binance P2P por banco (venta/compra) para el selector de banco
-    bk: (bankBreakdown && Object.keys(bankBreakdown).length) ? bankBreakdown : (prev?.bk ?? null),
   };
 
   console.log("  Punto nuevo:", JSON.stringify(entry));
 
   // agrega, recorta por retencion y por tope
   store.history.push(entry);
+  for (const r of store.history) delete r.bk;   // el desglose por banco ya no se usa y era casi la mitad del archivo
   const cutoff = Date.now() - RETENTION_DAYS * 24 * 3600 * 1000;
   store.history = store.history.filter((r) => new Date(r.t).getTime() >= cutoff);
   if (store.history.length > MAX_POINTS) {
@@ -627,15 +619,15 @@ async function main() {
   console.log(`  Historial guardado (${store.history.length} puntos).`);
 
   // ---------- aviso por Telegram ----------
-  const pctNow = ahorroPct(entry.bcv, entry.ves_venta);
-  const pctPrev = prev ? ahorroPct(prev.bcv, prev.ves_venta) : null;
+  const pctNow = ahorroPct(entry.bcv, entry.ves_compra);
+  const pctPrev = prev ? ahorroPct(prev.bcv, prev.ves_compra) : null;
   const bcvChanged = prev && entry.bcv != null && prev.bcv != null && entry.bcv !== prev.bcv;
   const pctMoved = pctNow != null && pctPrev != null && Math.abs(pctNow - pctPrev) >= ALERT_THRESHOLD;
   const force = process.env.FORCE_ALERT === "1";
 
   let movementMsg = null;
   if (pctNow != null && (force || !prev || bcvChanged || pctMoved)) {
-    const dif = entry.ves_venta - entry.bcv;
+    const dif = entry.ves_compra - entry.bcv;
     let motivo = "Actualización";
     if (!prev) motivo = "Primer registro";
     else if (bcvChanged) motivo = `BCV cambió (${nf(prev.bcv)} → ${nf(entry.bcv)})`;
@@ -647,7 +639,7 @@ async function main() {
     movementMsg =
       `💵 <b>Divi · Dólar Venezuela</b>\n\n` +
       `🏦 BCV: <b>${nf(entry.bcv)}</b> Bs\n` +
-      `🟡 Binance (venta): <b>${nf(entry.ves_venta)}</b> Bs\n` +
+      `🟡 En Binance te dan: <b>${nf(entry.ves_compra)}</b> Bs\n` +
       `💰 Ahorro comprando al BCV: <b>${nf(pctNow)}%</b>\n` +
       `   (te ahorras Bs ${nf(dif)} por dólar)\n\n` +
       (entry.cop_venta ? `🇨🇴 Peso (Binance venta): <b>$${nf(entry.cop_venta, 0)}</b>\n\n` : "") +
@@ -657,7 +649,7 @@ async function main() {
   }
 
   // procesa comandos del bot, evalúa alertas personalizadas y manda los avisos
-  await processAlerts(entry, movementMsg);
+  await processAlerts(entry, movementMsg, store.history);
 
   // noticias del dólar/BCV (para la pestaña Noticias)
   try {

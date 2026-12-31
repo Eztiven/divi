@@ -2,14 +2,21 @@
  * - Cachea el "app shell" para que abra offline y sea instalable.
  * - Los datos (history.json) van "network-first" para mostrar siempre lo mas fresco.
  */
-// Al publicar: subir este número y el ?v= de app.js y styles.css (aquí y en index.html).
-const CACHE = "divi-v47";
+// Al publicar: subir este número y el ?v= de app.js, dias.js, compra.js y styles.css (aquí y en index.html)
+// y el de camara.js (en app.js).
+const CACHE = "divi-v61";
+// El lector de la cámara (4 MB) va aparte para no descargarlo otra vez en cada versión.
+// Subir este número solo si cambia algo en vendor/ocr/.
+const CACHE_LECTOR = "divi-lector-1";
 const SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=47",
-  "./app.js?v=47",
+  "./styles.css?v=61",
+  "./dias.js?v=61",
+  "./compra.js?v=61",
+  "./app.js?v=61",
   "./vendor/chart.umd.min.js",
+  "./vendor/fuentes/ibm-plex-sans.woff2",
   "./manifest.webmanifest",
   "./icons/icon-192.png?v=3",
   "./icons/icon-512.png?v=3",
@@ -24,7 +31,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== CACHE && k !== CACHE_LECTOR).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -33,6 +40,17 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+
+  if (url.origin === location.origin && url.pathname.includes("/vendor/ocr/")) {
+    e.respondWith(caches.open(CACHE_LECTOR).then(async (c) => {
+      const guardado = await c.match(req);
+      if (guardado) return guardado;
+      const res = await fetch(req);
+      if (res.ok) await c.put(req, res.clone()).catch(() => {});   // sin espacio: funciona igual, sin guardar
+      return res;
+    }));
+    return;
+  }
 
   // Datos Y la app misma (html/js/css): RED PRIMERO, cache de respaldo.
   // Así, estando en línea, siempre recibes la última versión al recargar.

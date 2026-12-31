@@ -30,22 +30,16 @@ let NEWS = { items: [] };  // { updatedAt, items: [...] }
 let MONEDA = localStorage.getItem("divi-moneda") || "usdt";   // 'usdt' | 'euro'
 if (MONEDA !== "usdt" && MONEDA !== "euro") MONEDA = "usdt";
 const ASSETS = {
-  usdt: { bcvKey: "bcv", mktKey: "ves_venta", bcvLabel: "Dólar BCV", mktLabel: "Dólar USDT", unit: "USDT", sym: "$", nombre: "USDT", color: "#2dd4bf", bcvColor: "#ffc857" },
+  usdt: { bcvKey: "bcv", mktKey: "ves_compra", bcvLabel: "Dólar BCV", mktLabel: "Dólar USDT", unit: "USDT", sym: "$" },
 };
 const esEuro = () => MONEDA === "euro";
-const selectedAssets = () => ["usdt"];   // el euro se maneja aparte (comparación contra el dólar BCV)
 
 // Muestra/oculta secciones según la moneda elegida.
 function applyMonedaView() {
   const euro = esEuro();
   $("cardsUsd").hidden = euro;
   $("cardsEur").hidden = !euro;
-  $("semaforoCard").style.display = euro ? "none" : "";
-  const ca = $("card-ahorro"); if (ca) ca.style.display = euro ? "none" : "";
-}
-function hexA(hex, a) {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  $("vistaA").textContent = euro ? "En dólares" : "Ahorro";
 }
 // ¿hoy es fin de semana en Venezuela (GMT-4)? El BCV no publica sáb/dom.
 function esFinDeSemana() {
@@ -58,18 +52,7 @@ function esFinDeSemana() {
 let MODO_FINDE = localStorage.getItem("divi-finde") || "habil";   // 'habil' | 'viernes'
 let EFF = [];   // historial con la tasa BCV "aplicable" ya resuelta
 
-// ---- banco para el precio de Binance (promedio de ese banco) ----
-// "" = todos los bancos (precio general). Si se elige uno, su promedio alimenta
-// venta/compra en TODA la app (números, calculadora, % ahorro, semáforo, gráficos).
-let BANCO = localStorage.getItem("divi-banco") || "";
-const BANK_LABELS = {
-  Banesco: "Banesco",
-  Mercantil: "Mercantil",
-  Provincial: "Provincial (BBVA)",
-  BancoDeVenezuela: "Banco de Venezuela",
-  Bancamiga: "Bancamiga",
-  PagoMovil: "Pago Móvil",
-};
+localStorage.removeItem("divi-banco");   // antes se podía elegir un banco: ahora siempre es el precio general
 
 function caracasDate(iso) { return new Date(new Date(iso).getTime() - 4 * 3600 * 1000); }
 function caracasDay(iso) { return caracasDate(iso).toISOString().slice(0, 10); }
@@ -109,19 +92,6 @@ function computeEffective() {
         if (carried && lastBiz[key] != null) o[key] = lastBiz[key];
       });
       EFF[i] = o;
-    }
-  }
-  // banco elegido: usa SU promedio como venta/compra en cada punto que lo tenga.
-  // Los puntos viejos (sin desglose) mantienen el precio general como respaldo.
-  if (BANCO) {
-    for (let i = 0; i < EFF.length; i++) {
-      const b = EFF[i].bk && EFF[i].bk[BANCO];
-      if (!b) continue;
-      EFF[i] = {
-        ...EFF[i],
-        ves_venta: b.v != null ? b.v : EFF[i].ves_venta,
-        ves_compra: b.c != null ? b.c : EFF[i].ves_compra,
-      };
     }
   }
 }
@@ -178,18 +148,19 @@ function tasaActual() {
   return { ...last, tasaDe: "auto" };
 }
 const effHistory = () => (EFF.length ? EFF : ((DATA && DATA.history) || []));
-const ranges = { bolivar: 7, peso: 7, ahorro: 7, dolarbcv: 7 };   // dias (o "custom") por grafica
-const customRange = { bolivar: {}, peso: {}, ahorro: {}, dolarbcv: {} };  // { from, to } en ms
-const charts = { bolivar: null, peso: null, ahorro: null, dolarbcv: null };
+const ranges = { bolivar: 7, peso: 7 };   // dias (o "custom") por grafica
+const customRange = { bolivar: {}, peso: {} };  // { from, to } en ms
+const charts = { bolivar: null, peso: null };
+let VISTA = "ahorro";   // gráfica de Bolívar: 'ahorro' | 'precios'
 
 // metricas que se pueden vigilar (debe coincidir con update-rates.mjs)
 const AL_METRICS = {
-  bcv:       { label: "BCV oficial",           unit: "Bs",  frac: 2 },
-  venta:     { label: "Binance venta (Bs)",    unit: "Bs",  frac: 2 },
-  compra:    { label: "Binance compra (Bs)",   unit: "Bs",  frac: 2 },
-  ahorro:    { label: "Ahorro BCV vs Binance", unit: "%",   frac: 2 },
-  copventa:  { label: "Binance venta (COP)",   unit: "COP", frac: 0 },
-  copcompra: { label: "Binance compra (COP)",  unit: "COP", frac: 0 },
+  bcv:       { label: "Dólar BCV",             unit: "Bs",  frac: 2 },
+  venta:     { label: "Comprar USDT",          unit: "Bs",  frac: 2 },
+  compra:    { label: "Vender USDT",           unit: "Bs",  frac: 2 },
+  ahorro:    { label: "Ahorro al BCV",         unit: "%",   frac: 2 },
+  copventa:  { label: "Comprar dólares",       unit: "pesos", frac: 0 },
+  copcompra: { label: "Vender dólares",        unit: "pesos", frac: 0 },
 };
 
 // ============ HELPERS ============
@@ -249,39 +220,23 @@ function renderNumbers() {
     $("heroLabel").textContent = last.tasaDe === "manual" ? "1 euro, con tu tasa, equivale a" : "1 euro al BCV equivale a";
     $("ahorroPct").textContent = ratio != null ? `${fmt(ratio, 3)} $` : "--";
     $("ahorroDetalle").textContent = (e && d)
-      ? `Euro ${fmt(e)} Bs · Dólar ${fmt(d)} Bs · ${e >= d ? "+" : "−"}${fmt(Math.abs(e - d))} Bs por unidad`
+      ? `El euro cuesta ${fmt(Math.abs(e - d))} Bs ${e >= d ? "más" : "menos"} que el dólar`
       : "";
-    $("eurBcvValue").textContent = fmt(e);
-    $("eurUsdBcvValue").textContent = fmt(d);
+    $("eurBcvValue").textContent = `${fmt(e)} Bs`;
+    $("eurUsdBcvValue").textContent = `${fmt(d)} Bs`;
   } else {
     const a = ASSETS.usdt;
     const pBcv = last[a.bcvKey], pMkt = last[a.mktKey];
     const pct = ahorroPct(pBcv, pMkt);
-    $("ahorroPct").textContent = pct == null ? "--%" : `${fmt(pct)}%`;
-    $("heroLabel").textContent = `Te ahorras comprando ${last.tasaDe === "manual" ? "a tu tasa" : "al BCV"} vs ${a.nombre}`;
-    if (pBcv && pMkt) {
-      $("ahorroDetalle").textContent =
-        `${last.tasaDe === "manual" ? "Tu tasa" : a.bcvLabel} ${fmt(pBcv)} · ${a.mktLabel} ${fmt(pMkt)} → ${pMkt >= pBcv ? "ahorras" : "pagas de más"} Bs ${fmt(Math.abs(pMkt - pBcv))}`;
-    }
-    $("bcvValue").textContent = fmt(last.bcv);                       // BCV exacto
-    $("vesVentaValue").textContent = "≈ " + fmt(last.ves_venta);     // Binance: aproximado
-    $("vesCompraValue").textContent = "≈ " + fmt(last.ves_compra);   // Binance: aproximado
-    // badge del banco activo en la tarjeta USDT (BANK_LABELS es constante confiable)
-    const cn = $("usdtCardName");
-    if (cn) cn.innerHTML = BANCO
-      ? `Dólar USDT <span class="card-bank">· ${BANK_LABELS[BANCO] || BANCO}</span>`
-      : "Dólar USDT";
-  }
-  // nota del banco elegido (precio Binance)
-  const bn = $("bancoNote");
-  if (bn) {
-    if (!BANCO) {
-      bn.textContent = "Precio general de Binance (≈ aprox., cambia minuto a minuto).";
-    } else if (last.bk && last.bk[BANCO]) {
-      bn.textContent = `Promedio de ${BANK_LABELS[BANCO] || BANCO} en Binance (≈ aprox., cambia minuto a minuto).`;
-    } else {
-      bn.textContent = `Aún no hay datos de ${BANK_LABELS[BANCO] || BANCO}; mostrando el precio general por ahora.`;
-    }
+    $("ahorroPct").textContent = pct == null ? "--" : `${fmt(Math.abs(pct))} %`;
+    const mia = last.tasaDe === "manual";
+    $("heroLabel").textContent = `${pct < 0 ? "Pagas de más" : "Ahorro"} al comprar ${mia ? "a tu tasa" : "al BCV"}`;
+    $("ahorroDetalle").textContent = pBcv && pMkt
+      ? `Cada dólar te rinde ${fmt(Math.abs(pMkt - pBcv))} Bs ${pMkt >= pBcv ? "más" : "menos"}` : "";
+    $("bcvValue").textContent = `${fmt(last.bcv)} Bs`;                       // BCV exacto
+    $("vesVentaValue").textContent = `≈ ${fmt(last.ves_venta)} Bs`;     // Binance: aproximado
+    $("vesCompraValue").textContent = `≈ ${fmt(last.ves_compra)} Bs`;   // Binance: aproximado
+    pintarBrecha("brechaBolivar", pBcv, pMkt, mia);
   }
   applyMonedaView();
   // aviso de fin de semana
@@ -293,79 +248,88 @@ function renderNumbers() {
       : MODO_FINDE === "viernes"
       ? "estás viendo la del viernes (último día publicado)"
       : "estás viendo la del próximo día hábil (lunes)";
-    wn.textContent = `📅 Fin de semana: el BCV no cambia sáb/dom — ${cual}. El USDT/Euro sí siguen moviéndose.`;
+    wn.textContent = `El BCV no publica en fin de semana: ${cual}. Binance sí sigue moviéndose.`;
   } else {
     wn.hidden = true;
   }
 
   // ---- Peso ----
-  $("copVentaHero").textContent = last.cop_venta ? `$ ${fmt(last.cop_venta, 0)}` : "--";
-  $("copVentaValue").textContent = fmt(last.cop_venta, 0);
-  $("copCompraValue").textContent = fmt(last.cop_compra, 0);
+  $("copVentaHero").textContent = last.cop_venta ? `≈ ${fmt(last.cop_venta, 0)}` : "--";
+  $("copVentaValue").textContent = `≈ ${fmt(last.cop_venta, 0)}`;
+  $("copCompraValue").textContent = `≈ ${fmt(last.cop_compra, 0)}`;
   $("copOficialValue").textContent = fmt(last.cop_oficial, 0);
 
   // variacion del peso (Binance venta) en las ultimas 24h
   const ref = findRef(h, "cop_venta", 24 * 3600 * 1000);
   if (ref != null && last.cop_venta) {
     const v = ((last.cop_venta - ref) / ref) * 100;
-    const arrow = v > 0 ? "▲" : v < 0 ? "▼" : "■";
-    const cls = v > 0 ? "down" : v < 0 ? "up" : "";
-    $("copVariacion").innerHTML =
-      `<span class="${cls}">${arrow} ${fmt(Math.abs(v))}%</span> en 24 h`;
+    $("copVariacion").textContent = Math.abs(v) < 0.005 ? "Igual que hace 24 horas"
+      : `${v > 0 ? "Subió" : "Bajó"} ${fmt(Math.abs(v))} % en 24 horas`;
   } else {
     $("copVariacion").textContent = "Sin variación registrada aún";
   }
 
   // ---- Semáforo ----
   renderSemaforo();
+  pintarTrazo();
+  pintarCompra();
 
-  // ---- Footer ----
-  const upIso = DATA.updatedAt || last.t;
-  $("updatedAt").textContent = `${formatStamp(upIso)} (${timeAgo(new Date(upIso).getTime())})`;
 }
 
-// ============ SEMÁFORO: ¿buen día para comprar? ============
+// La brecha: dos barras a la misma escala, desde cero. Lo que le falta a la del BCV para
+// alcanzar a la de Binance es el ahorro.
+function pintarBrecha(id, bcv, mkt, mia) {
+  const raiz = $(id), tope = Math.max(bcv, mkt), pct = ahorroPct(bcv, mkt);
+  if (!tope || pct == null) return;
+  raiz.querySelector(".br-de").textContent = mia ? "A tu tasa" : "Al BCV";
+  raiz.querySelector(".br-bcv").style.width = `${(bcv / tope) * 100}%`;
+  raiz.querySelector(".br-usdt").style.width = `${(mkt / tope) * 100}%`;
+  raiz.querySelector(".br-falta").hidden = pct <= 0;
+}
+
+// ============ ¿BUEN DÍA PARA COMPRAR O VENDER? (la regla está en dias.js) ============
+const DIAS_TXT = {
+  vender: ["Buen día para vender dólares", "La brecha está alta: vende dólares y haz tus compras en bolívares, al BCV."],
+  comprar: ["Buen día para comprar dólares", "La brecha está baja: conviene más comprar dólares que comprar al BCV."],
+  normal: ["Día normal", "La brecha está cerca de su promedio: hoy no hay una ventaja clara."],
+};
+
 function renderSemaforo() {
-  const card = $("semaforoCard");
-  const dotVerdict = $("semVerdict");
-  const detail = $("semDetail");
-  if (esEuro()) return;   // el semáforo es para el dólar
-  const prim = ASSETS.usdt;
-  const h = effHistory();
-  // siempre con la tasa automática: el promedio de 7 días también es de la oficial
-  const last = h[h.length - 1];
-  const cur = ahorroPct(last[prim.bcvKey], last[prim.mktKey]);
-
-  const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
-  const vals = h
-    .filter((r) => new Date(r.t).getTime() >= cutoff)
-    .map((r) => ahorroPct(r[prim.bcvKey], r[prim.mktKey]))
-    .filter((v) => v != null);
-
-  if (cur == null || vals.length < 3) {
-    card.className = "semaforo-card na";
-    dotVerdict.textContent = "Reuniendo datos…";
-    detail.textContent = "En unas horas tendré suficiente historial para darte la recomendación.";
-    return;
+  const d = DiviDias.evaluar(DATA.history), medidor = $("diaMedidor");
+  const [titulo, consejo] = d ? DIAS_TXT[d.estado] : ["Reuniendo datos", "Hacen falta 3 días de precios."];
+  $("diaTitulo").textContent = titulo;
+  $("diaTitulo").className = "dia-titulo " + (d ? d.estado : "");
+  $("diaConsejo").textContent = consejo;
+  medidor.hidden = $("diaPuntas").hidden = !d;
+  $("diaDetalle").hidden = !d;
+  if (d) { $("diaHoy").textContent = `Brecha de hoy: ${fmt(d.brecha, 1)} %`; $("diaPromedio").textContent = `Promedio: ${fmt(d.promedio, 1)} %`; }
+  if (d) {
+    // De 3 puntos bajo el promedio a 3 sobre él; los tramos cambian donde cambia la recomendación.
+    const orilla = ((3 - d.umbral) / 6) * 100;
+    medidor.style.gridTemplateColumns = `${orilla}fr ${100 - 2 * orilla}fr ${orilla}fr`;
+    medidor.querySelector("b").style.left = `${((Math.max(-3, Math.min(3, d.dif)) + 3) / 6) * 100}%`;
   }
+  const hay = !!d && d.estado !== "normal";
+  // el punto solo sale cuando hay una recomendación nueva sin ver; un día normal lo rearma
+  if (d && !hay) localStorage.removeItem("divi-hoy-visto");
+  if (hay && !$("hoyPanel").hidden) localStorage.setItem("divi-hoy-visto", d.estado);
+  const nueva = hay && localStorage.getItem("divi-hoy-visto") !== d.estado;
+  $("hoyPunto").hidden = !nueva;
+  $("hoyPunto").className = "hoy-punto " + (d ? d.estado : "");
+  $("hoyBtn").setAttribute("aria-label", nueva ? `¿Conviene hoy? Nuevo: ${titulo}` : "¿Conviene hoy?");
+}
 
-  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-  const min = Math.min(...vals), max = Math.max(...vals);
-  const diff = cur - avg;
-  const pos = max > min ? (cur - min) / (max - min) : 0.5;
-
-  let color, verdict;
-  if (pos >= 0.66 || diff >= 0.8) { color = "green"; verdict = "🟢 Buen día para comprar"; }
-  else if (pos <= 0.33 || diff <= -0.8) { color = "red"; verdict = "🔴 Día caro — mejor esperar"; }
-  else { color = "yellow"; verdict = "🟡 Día normal"; }
-
-  card.className = "semaforo-card " + color;
-  dotVerdict.textContent = verdict;
-  const signo = diff >= 0 ? "+" : "";
-  detail.textContent =
-    `Ahorro hoy ${fmt(cur)}% · promedio 7 días ${fmt(avg)}% (${signo}${fmt(diff)} pts). ` +
-    `Rango semanal: ${fmt(min)}–${fmt(max)}%.` +
-    (tasaActual().tasaDe === "auto" ? "" : " Calculado con la tasa automática.");
+function setupHoy() {
+  const btn = $("hoyBtn"), panel = $("hoyPanel");
+  const abrir = (si) => {
+    if (panel.hidden === !si) return;
+    panel.hidden = !si;
+    btn.setAttribute("aria-expanded", si);
+    if (si && DATA) renderSemaforo();   // al abrirlo queda como visto
+  };
+  btn.addEventListener("click", () => abrir(panel.hidden));
+  document.addEventListener("click", (e) => { if (!e.target.closest("#hoyPanel, #hoyBtn")) abrir(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { abrir(false); btn.focus(); } });
 }
 
 // valor de referencia ~N ms atras para calcular variacion
@@ -416,195 +380,238 @@ function labelDays(target, data) {
   return span <= 1 ? 1 : span;
 }
 
-function labelFor(tISO, days) {
-  const d = new Date(tISO);
-  if (days === 1) {
-    return d.toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" });
+// Etiqueta corta para el eje ("23 dic") y completa para el detalle al tocar.
+function labelFor(iso, days) {
+  const d = new Date(iso), hora = d.toLocaleTimeString("es-VE", { hour: "numeric", minute: "2-digit" });
+  if (days <= 1) return hora;
+  const dia = d.toLocaleDateString("es-VE", { day: "numeric", month: "short" }).replace(".", "");
+  return days <= 3 ? [dia, hora] : dia;
+}
+const labelLarga = (iso) => new Date(iso).toLocaleString("es-VE", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+// Los colores salen de styles.css.
+const tono = (nombre) => getComputedStyle(document.documentElement).getPropertyValue(nombre).trim();
+
+// Baja la lista a unos 150 puntos con la mediana de cada tramo: la línea queda limpia y un
+// dato raro suelto no hace un pico. El último punto es siempre el precio real de ahora.
+function resumir(data, max = 150) {
+  const paso = Math.ceil(data.length / max);
+  if (paso < 2) return data;
+  const claves = ["bcv", "ves_venta", "ves_compra", "cop_venta", "cop_compra", "eur_bcv"], out = [];
+  for (let i = 0; i < data.length - 1; i += paso) {
+    const tramo = data.slice(i, Math.min(i + paso, data.length - 1)), r = { t: tramo[tramo.length >> 1].t };
+    for (const k of claves) {
+      const v = tramo.map((x) => x[k]).filter((n) => n != null).sort((x, y) => x - y);
+      r[k] = v.length ? v[v.length >> 1] : null;
+    }
+    out.push(r);
   }
-  return d.toLocaleDateString("es-VE", { day: "2-digit", month: "2-digit" }) +
-    " " + d.toLocaleTimeString("es-VE", { hour: "2-digit" }) + "h";
+  out.push(data[data.length - 1]);
+  return out;
 }
 
-const chartBase = {
-  responsive: true,
-  maintainAspectRatio: false,
-  interaction: { mode: "index", intersect: false },
-  plugins: {
-    legend: { labels: { color: "#93a1b8", boxWidth: 12, font: { size: 11 } } },
-    tooltip: {
-      backgroundColor: "#182338",
-      borderColor: "#233149",
-      borderWidth: 1,
-      titleColor: "#e8eef7",
-      bodyColor: "#e8eef7",
-      callbacks: {
-        label: (c) => `${c.dataset.label}: ${fmt(c.parsed.y, c.dataset._frac ?? 2)}`,
-      },
-    },
+// Dibujo propio encima de Chart.js: el resplandor de la línea, el punto de «ahora» y la guía del dedo.
+const adornos = {
+  id: "adornos",
+  beforeDatasetDraw(c, { index }) {
+    const d = c.data.datasets[index];
+    c.ctx.save();
+    if (!d._guia) { c.ctx.shadowColor = d.borderColor; c.ctx.shadowBlur = 14; }
   },
-  scales: {
-    x: { ticks: { color: "#6b7a93", maxTicksLimit: 6, font: { size: 10 } }, grid: { color: "rgba(35,49,73,.5)" } },
-    y: { ticks: { color: "#6b7a93", font: { size: 10 } }, grid: { color: "rgba(35,49,73,.5)" } },
+  afterDatasetDraw(c) { c.ctx.restore(); },
+  afterDatasetsDraw(c) {
+    const { ctx, chartArea: a } = c, tocado = c.getActiveElements()[0]?.index;
+    ctx.save();
+    if (tocado != null) {
+      const x = c.getDatasetMeta(0).data[tocado].x;
+      ctx.strokeStyle = tono("--texto-2"); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke();
+    }
+    c.data.datasets.forEach((d, i) => {
+      if (d._guia) return;
+      const pts = c.getDatasetMeta(i).data, p = pts[tocado ?? pts.length - 1];
+      if (!p || p.skip) return;
+      ctx.fillStyle = d.borderColor;
+      ctx.globalAlpha = .22; ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, 7); ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, 7); ctx.fill();
+    });
+    ctx.restore();
   },
 };
 
-function renderBolivarChart() {
-  if (typeof Chart === "undefined") return;   // CDN bloqueado / sin conexión
-  const data = rangeData("bolivar");
-  const days = labelDays("bolivar", data);
-  const labels = data.map((r) => labelFor(r.t, days));
-  let ds, afterBody, title;
-
-  if (esEuro()) {
-    // Euro BCV vs Dólar BCV (ambos oficiales)
-    ds = [
-      { label: "Euro BCV", data: data.map((r) => r.eur_bcv), borderColor: "#a78bfa", backgroundColor: hexA("#a78bfa", 0.12), fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2, _frac: 2 },
-      { label: "Dólar BCV", data: data.map((r) => r.bcv), borderColor: "#ffc857", backgroundColor: "transparent", fill: false, tension: 0.3, pointRadius: 0, borderWidth: 2, borderDash: [5, 4], _frac: 2 },
-    ];
-    afterBody = (items) => {
-      const r = data[items[0].dataIndex];
-      if (!r || !r.eur_bcv || !r.bcv) return "";
-      return ["", `1 € = ${fmt(r.eur_bcv / r.bcv, 3)} $`, `Diferencia: ${fmt(r.eur_bcv - r.bcv)} Bs`];
-    };
-    title = "💶 Euro BCV vs Dólar BCV (en Bs)";
-  } else {
-    const a = ASSETS.usdt;
-    ds = [
-      { label: a.mktLabel, data: data.map((r) => r[a.mktKey]), borderColor: a.color, backgroundColor: hexA(a.color, 0.12), fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2, _frac: 2 },
-      { label: a.bcvLabel, data: data.map((r) => r[a.bcvKey]), borderColor: a.bcvColor, backgroundColor: "transparent", fill: false, tension: 0.3, pointRadius: 0, borderWidth: 2, borderDash: [5, 4], _frac: 2 },
-    ];
-    afterBody = (items) => {
-      const r = data[items[0].dataIndex];
-      if (!r || !r[a.bcvKey] || !r[a.mktKey]) return "";
-      const bv = r[a.bcvKey], mk = r[a.mktKey];
-      return ["", `${a.sym}1 BCV = ${fmt(bv / mk, 3)} ${a.unit}`, `Dif: ${fmt(mk - bv)} Bs (${fmt(((mk - bv) / mk) * 100)}%)`];
-    };
-    title = "💵 Dólar BCV vs Dólar USDT (en Bs)";
-  }
-
-  const opts = {
-    ...chartBase,
-    plugins: {
-      ...chartBase.plugins,
-      tooltip: { ...chartBase.plugins.tooltip, callbacks: { ...chartBase.plugins.tooltip.callbacks, afterBody } },
+function chartOpts(days) {
+  const suave = tono("--texto-2"), letra = { family: "Plex, sans-serif", size: 12 };
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    layout: { padding: { top: 12, left: 0 } },
+    events: [],   // el dedo y el ratón los maneja recorrer()
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+    scales: {
+      x: { border: { display: false }, grid: { display: false },
+        ticks: { color: suave, font: letra, maxTicksLimit: 5, maxRotation: 0, callback(v) { return labelFor(this.getLabelForValue(v), days); } } },
+      y: { position: "right", border: { display: false }, grid: { color: tono("--linea"), drawTicks: false }, grace: "8%",
+        ticks: { color: suave, font: letra, padding: 8, maxTicksLimit: 4, callback: (v, i, t) => fmt(v, t.length > 1 && Math.abs(t[1].value - t[0].value) < 1 ? 2 : 0) } },
     },
   };
-  const t = $("bolivarChartTitle"); if (t) t.textContent = title;
-  const cfg = { type: "line", data: { labels, datasets: ds }, options: opts };
-  charts.bolivar?.destroy();
-  charts.bolivar = new Chart($("bolivarChart"), cfg);
+}
+
+// `u` es la unidad de la lectura; con `area` la línea lleva debajo un degradado de su color.
+const serie = (label, data, color, { area, ...extra } = {}) => ({
+  label, data, borderColor: tono(color), fill: area ? "start" : false, cubicInterpolationMode: "monotone",
+  backgroundColor: ({ chart: { ctx, chartArea: a } }) => {
+    if (!a || !area) return "transparent";
+    const g = ctx.createLinearGradient(0, a.top, 0, a.bottom);
+    g.addColorStop(0, `rgb(${tono(color + "-rgb")} / .32)`); g.addColorStop(1, `rgb(${tono(color + "-rgb")} / 0)`);
+    return g;
+  },
+  pointRadius: 0, pointHoverRadius: 0, borderWidth: 2.5, borderCapStyle: "round", borderJoinStyle: "round", _frac: 2, _u: "", ...extra,
+});
+
+const PERIODO = { 1: "en 24 horas", 7: "en 7 días", 30: "en 30 días", 365: "en el año", custom: "en esas fechas" };
+const _dibujada = {};
+const _elegido = {};   // el punto que se está mirando en cada gráfica
+
+// Lo que ocupa la cifra más larga de una línea: así la de al lado no se corre al recorrerla.
+function anchoCifras(d) {
+  const c = anchoCifras.c ??= document.createElement("canvas").getContext("2d");
+  c.font = "600 18px Plex, sans-serif";
+  return Math.ceil(Math.max(0, ...d.data.map((v) => (v == null ? 0 : c.measureText((fmt(v, d._frac) + d._u).replace(/\d/g, "0")).width))));
+}
+
+// Un toque o deslizar de lado elige un punto y ahí se queda; tocar fuera de la gráfica vuelve a «ahora».
+// Se usan solo eventos de puntero: tras cada toque el teléfono manda además un «ratón» falso, y eso hacía parpadear las cifras.
+function recorrer(lienzo, chart, elegir) {
+  const enX = (e) => {
+    const x = e.clientX - lienzo.getBoundingClientRect().left, pts = chart.getDatasetMeta(0).data;
+    let mejor = 0;
+    pts.forEach((p, i) => { if (Math.abs(p.x - x) < Math.abs(pts[mejor].x - x)) mejor = i; });
+    elegir(mejor);
+  };
+  let toque = null;   // dónde empezó el dedo
+  lienzo.onpointerdown = (e) => { if (e.isPrimary && e.pointerType !== "mouse") toque = { x: e.clientX, y: e.clientY, recorre: false }; };
+  lienzo.onpointermove = (e) => {
+    if (e.pointerType === "mouse") return enX(e);
+    if (!toque || !e.isPrimary) return;
+    const dx = Math.abs(e.clientX - toque.x), dy = Math.abs(e.clientY - toque.y);
+    if (!toque.recorre && dx > 6 && dx > dy) toque.recorre = true;   // hacia arriba o abajo está moviendo la página
+    if (toque.recorre) enX(e);
+  };
+  lienzo.onpointerup = (e) => {
+    if (toque && e.isPrimary && !toque.recorre && Math.hypot(e.clientX - toque.x, e.clientY - toque.y) < 10) enX(e);
+    toque = null;
+  };
+  lienzo.onpointercancel = () => { toque = null; };
+  lienzo.onpointerleave = (e) => { if (e.pointerType === "mouse") elegir(null); };
+}
+document.addEventListener("pointerup", (e) => {
+  if (e.target.closest?.(".chart-wrap canvas")) return;
+  Object.values(_elegido).forEach((x) => x.soltar());
+});
+
+// Arriba de la gráfica: el valor de cada línea ahora o en el punto que se toca. `extra(r)` agrega cifras.
+function dibujar(nombre, canvas, data, ds, extra) {
+  const lectura = $(canvas).closest(".grafica").querySelector(".lectura");
+  if (!data.length) {   // aún cargando, o fechas sin datos
+    charts[nombre]?.destroy();
+    delete charts[nombre];
+    lectura.innerHTML = `<p class="lec-cuando">${DATA ? "No hay datos en esas fechas" : "Cargando las tasas…"}</p>`;
+    return;
+  }
+  let armada = false;
+  const cifra = (nom, val, color, ancho) =>
+    `<span class="lec"${color ? ` style="--c:${color};min-width:${ancho}px"` : ""}><small>${escapeHtml(nom)}</small><b>${escapeHtml(val)}</b></span>`;
+  const leer = (i) => {
+    const k = i ?? data.length - 1, d0 = ds[0];
+    const primero = d0.data.find((n) => n != null), ultimo = d0.data[data.length - 1];
+    let cuando = labelLarga(data[k].t);
+    if (i == null && primero && ultimo != null) {
+      const puntos = d0._u === " %";
+      const cambio = puntos ? ultimo - primero : (ultimo / primero - 1) * 100;
+      cuando = Math.abs(cambio) < 0.05 ? `Sin cambio ${PERIODO[ranges[nombre]]}`
+        : `${cambio > 0 ? "Subió" : "Bajó"} ${fmt(Math.abs(cambio), 1)} ${puntos ? "puntos" : "%"} ${PERIODO[ranges[nombre]]}`;
+    }
+    const textos = [...ds.map((d) => (d.data[k] == null ? "--" : fmt(d.data[k], d._frac) + d._u)), ...(extra?.(data[k]) || []).map(([, v]) => v), cuando];
+    const casillas = lectura.querySelectorAll(".lec b, .lec-cuando");
+    // al recorrer solo cambia el texto que cambió: rehacer todo hace temblar los números
+    if (armada && casillas.length === textos.length) {
+      casillas.forEach((c, n) => { if (c.textContent !== textos[n]) c.textContent = textos[n]; });
+      return cuando;
+    }
+    armada = true;
+    lectura.innerHTML = ds.map((d, n) => cifra(d.label, textos[n], d.borderColor, anchoCifras(d))).join("") +
+      (extra?.(data[k]) || []).map(([n, v]) => cifra(n, v)).join("") + `<p class="lec-cuando">${escapeHtml(cuando)}</p>`;
+    return cuando;
+  };
+  const antes = _elegido[nombre];
+  delete _elegido[nombre];
+  charts[nombre]?.destroy();
+  const chart = charts[nombre] = new Chart($(canvas), {
+    type: "line", data: { labels: data.map((r) => r.t), datasets: ds }, options: chartOpts(labelDays(nombre, data)), plugins: [adornos],
+  });
+  $(canvas).setAttribute("aria-label", `Gráfica de ${ds.map((d) => d.label).join(" y ")}. ${leer(null)}`);
+  const firma = [ranges[nombre], VISTA, MONEDA].join();
+  const elegir = (i) => {
+    if (i === (_elegido[nombre]?.i ?? null)) return;
+    if (i == null) delete _elegido[nombre];
+    else _elegido[nombre] = { i, t: data[i].t, firma, soltar: () => elegir(null) };
+    chart.setActiveElements(i == null ? [] : ds.map((_, n) => ({ datasetIndex: n, index: i })));
+    chart.draw();
+    leer(i);
+  };
+  // si llegan tasas nuevas mientras se mira un punto, el punto se queda
+  if (antes?.firma === firma) {
+    const i = data.findIndex((r) => r.t === antes.t);
+    if (i >= 0) elegir(i);
+  }
+  recorrer($(canvas), chart, elegir);
+  // la línea se dibuja de izquierda a derecha solo cuando la persona cambia algo, no en cada refresco
+  if (_dibujada[nombre] !== firma && $(canvas).offsetWidth && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    $(canvas).animate([{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 550, easing: "cubic-bezier(.2,.7,.2,1)" });
+  }
+  if ($(canvas).offsetWidth) _dibujada[nombre] = firma;
+}
+
+function renderBolivarChart() {
+  if (typeof Chart === "undefined") return;   // la librería no cargó
+  const data = resumir(rangeData("bolivar")), a = ASSETS.usdt, euro = esEuro();
+  let ds, extra, titulo;
+  if (VISTA === "precios") {
+    titulo = "Precios en bolívares";
+    ds = euro
+      ? [serie("Euro BCV", data.map((r) => r.eur_bcv), "--usdt", { area: true }), serie("Dólar BCV", data.map((r) => r.bcv), "--accion")]
+      : [serie("Binance", data.map((r) => r[a.mktKey]), "--usdt", { area: true }), serie("BCV", data.map((r) => r[a.bcvKey]), "--accion")];
+    extra = (r) => {
+      const [x, y] = euro ? [r.eur_bcv, r.bcv] : [r[a.mktKey], r[a.bcvKey]];
+      return x && y ? [["Diferencia", `${fmt(x - y)}`]] : [];
+    };
+  } else if (euro) {
+    titulo = "1 euro en dólares";
+    ds = [serie("Dólares por euro", data.map((r) => (r.eur_bcv && r.bcv ? r.eur_bcv / r.bcv : null)), "--accion", { _frac: 3, area: true })];
+  } else {
+    titulo = "Ahorro al BCV";
+    const v = data.map((r) => ahorroPct(r[a.bcvKey], r[a.mktKey])), validos = v.filter((n) => n != null);
+    const prom = validos.length ? validos.reduce((x, y) => x + y, 0) / validos.length : null;
+    ds = [serie("Ahorro", v, "--accion", { _u: " %", area: true }),
+      serie("Promedio", data.map(() => prom), "--texto-2", { _u: " %", _guia: true, borderWidth: 1.5, borderDash: [3, 5] })];
+  }
+  $("bolivarChartTitle").textContent = titulo;
+  dibujar("bolivar", "bolivarChart", data, ds, extra);
 }
 
 function renderPesoChart() {
   if (typeof Chart === "undefined") return;
-  const data = rangeData("peso");
-  const days = labelDays("peso", data);
-  const labels = data.map((r) => labelFor(r.t, days));
-  const cfg = {
-    type: "line",
-    data: {
-      labels,
-      datasets: [
-        {
-          label: "Binance (venta)",
-          data: data.map((r) => r.cop_venta),
-          borderColor: "#2dd4bf",
-          backgroundColor: "rgba(45,212,191,.12)",
-          fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2, _frac: 0,
-        },
-        {
-          label: "Binance (compra)",
-          data: data.map((r) => r.cop_compra),
-          borderColor: "#60a5fa",
-          backgroundColor: "transparent",
-          fill: false, tension: 0.3, pointRadius: 0, borderWidth: 2, _frac: 0,
-        },
-      ],
-    },
-    options: chartBase,
-  };
-  charts.peso?.destroy();
-  charts.peso = new Chart($("pesoChart"), cfg);
-}
-
-function renderAhorroChart() {
-  if (typeof Chart === "undefined") return;
-  if (esEuro()) return;   // el ahorro % es para el dólar
-  const data = rangeData("ahorro");
-  const days = labelDays("ahorro", data);
-  const labels = data.map((r) => labelFor(r.t, days));
-  const assets = selectedAssets();
-  const ds = assets.map((k) => {
-    const a = ASSETS[k];
-    return {
-      label: "Ahorro " + a.nombre + " %",
-      data: data.map((r) => ahorroPct(r[a.bcvKey], r[a.mktKey])),
-      borderColor: a.color,
-      backgroundColor: hexA(a.color, 0.14),
-      fill: assets.length === 1, tension: 0.3, pointRadius: 0, borderWidth: 2, _frac: 2,
-    };
-  });
-  // línea de promedio solo si hay una moneda
-  if (assets.length === 1) {
-    const a = ASSETS[assets[0]];
-    const serie = data.map((r) => ahorroPct(r[a.bcvKey], r[a.mktKey])).filter((v) => v != null);
-    const avg = serie.length ? serie.reduce((x, y) => x + y, 0) / serie.length : null;
-    ds.push({
-      label: "Promedio", data: data.map(() => avg),
-      borderColor: "#ffc857", backgroundColor: "transparent",
-      fill: false, pointRadius: 0, borderWidth: 1.5, borderDash: [5, 4], _frac: 2,
-    });
-  }
-  const cfg = { type: "line", data: { labels, datasets: ds }, options: chartBase };
-  charts.ahorro?.destroy();
-  charts.ahorro = new Chart($("ahorroChart"), cfg);
-}
-
-function renderDolarChart() {
-  if (typeof Chart === "undefined") return;
-  const data = rangeData("dolarbcv");
-  const days = labelDays("dolarbcv", data);
-  const labels = data.map((r) => labelFor(r.t, days));
-  let ds, title;
-  if (esEuro()) {
-    // cuántos dólares vale 1 euro al BCV (eur_bcv / usd_bcv)
-    ds = [{
-      label: "1 € en dólares (BCV)",
-      data: data.map((r) => (r.eur_bcv && r.bcv) ? r.eur_bcv / r.bcv : null),
-      borderColor: "#a78bfa", backgroundColor: hexA("#a78bfa", 0.14),
-      fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2, _frac: 3,
-    }];
-    title = "🪙 1 euro en dólares (BCV)";
-  } else {
-    const a = ASSETS.usdt;
-    ds = [{
-      label: `${a.sym}1 BCV en ${a.unit}`,
-      data: data.map((r) => (r[a.bcvKey] && r[a.mktKey]) ? r[a.bcvKey] / r[a.mktKey] : null),
-      borderColor: a.color, backgroundColor: hexA(a.color, 0.14),
-      fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2, _frac: 3,
-    }];
-    title = "🪙 Valor del dólar BCV en USDT";
-  }
-  const t = $("dolarChartTitle"); if (t) t.textContent = title;
-  const cfg = { type: "line", data: { labels, datasets: ds }, options: chartBase };
-  charts.dolarbcv?.destroy();
-  charts.dolarbcv = new Chart($("dolarChart"), cfg);
+  const data = resumir(rangeData("peso"));
+  dibujar("peso", "pesoChart", data, [
+    serie("Comprar", data.map((r) => r.cop_venta), "--usdt", { _frac: 0, area: true }),
+    serie("Vender", data.map((r) => r.cop_compra), "--texto-2", { _frac: 0, _guia: true, borderWidth: 1.5 }),
+  ]);
 }
 
 function renderCharts() {
   renderBolivarChart();
-  renderAhorroChart();
-  renderDolarChart();
   renderPesoChart();
-}
-
-function formatStamp(iso) {
-  if (!iso) return "--";
-  const d = new Date(iso);
-  return d.toLocaleString("es-VE", {
-    day: "2-digit", month: "2-digit", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 }
 
 // ============ UI EVENTS ============
@@ -624,7 +631,8 @@ function activateTab(btn, focus = false) {
   else if (btn.dataset.tab === "alertas") loadAlerts();
   else if (btn.dataset.tab === "calc") renderCalc();
   else if (btn.dataset.tab === "noticias") loadNews();
-  else { renderBolivarChart(); renderAhorroChart(); renderDolarChart(); }
+  else renderBolivarChart();
+  scrollTo(0, 0);
 }
 
 function setupTabs() {
@@ -645,22 +653,32 @@ function setupTabs() {
   });
 }
 
+// Deja marcado un botón de su grupo, a la vista y para lectores de pantalla.
+function marcarSegmento(btn) {
+  btn.parentElement.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b === btn);
+    b.setAttribute("aria-pressed", String(b === btn));
+  });
+}
+
 function renderTarget(target) {
   if (target === "peso") renderPesoChart();
-  else if (target === "ahorro") renderAhorroChart();
-  else if (target === "dolarbcv") renderDolarChart();
   else renderBolivarChart();
 }
 
 function setupRanges() {
+  document.querySelectorAll(".vista-btn").forEach((b) => b.addEventListener("click", () => {
+    VISTA = b.dataset.vista;
+    marcarSegmento(b);
+    if (DATA) renderBolivarChart();
+  }));
   document.querySelectorAll(".range-bar").forEach((bar) => {
     const target = bar.dataset.target;
     const panel = bar.parentElement.querySelector(".custom-range");
 
     bar.querySelectorAll(".range-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        bar.querySelectorAll(".range-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
+        marcarSegmento(btn);
         const r = btn.dataset.range;
         if (r === "custom") {
           ranges[target] = "custom";
@@ -691,9 +709,36 @@ function setupRanges() {
 }
 
 let _refreshing = false;   // evita cargas solapadas (polling + manual + visibilitychange)
+// ---- pantalla de carga: solo hasta que llegan las primeras tasas ----
+let _cargaLenta = 0;
+function mostrarCarga() {
+  $("carga").classList.remove("fallo");
+  $("cargaProgreso").hidden = false;
+  $("cargaReintentar").hidden = true;
+  $("cargaTexto").textContent = "Cargando las tasas…";
+  clearTimeout(_cargaLenta);
+  _cargaLenta = setTimeout(() => { $("cargaTexto").textContent = "Tu internet está lento. Seguimos cargando las tasas…"; }, 8000);
+}
+function terminarCarga() {
+  const el = $("carga");
+  if (!el || el.classList.contains("lista")) return;
+  clearTimeout(_cargaLenta);
+  document.querySelectorAll("body > [inert]").forEach((x) => { x.inert = false; });
+  el.classList.add("lista");
+  setTimeout(() => el.remove(), 250);
+}
+function fallarCarga() {
+  clearTimeout(_cargaLenta);
+  $("carga").classList.add("fallo");
+  $("cargaProgreso").hidden = true;
+  $("cargaReintentar").hidden = false;
+  $("cargaTexto").textContent = "No pudimos cargar las tasas. Revisa tu internet.";
+}
+
 async function refresh(showToast = true) {
   if (_refreshing) return;
   _refreshing = true;
+  if (!DATA) mostrarCarga();
   try {
     const ok = await loadData();
     if (ok) {
@@ -707,6 +752,7 @@ async function refresh(showToast = true) {
     }
   } finally {
     _refreshing = false;
+    if (DATA) terminarCarga(); else fallarCarga();
   }
 }
 
@@ -731,29 +777,34 @@ function renderAlerts() {
   const on = ALERTS.notify !== false;
   const toggle = $("notifyToggle");
   toggle.setAttribute("aria-checked", on ? "true" : "false");
-  $("notifyState").textContent = on
-    ? "Activadas — te aviso por Telegram"
-    : "Desactivadas — no se envían avisos";
+  // El cron anota updatedAt cada vez que habla con el bot: sin eso, no hay bot conectado.
+  const conectado = !!ALERTS.updatedAt;
+  $("notifyState").textContent = !conectado ? "Falta conectar tu bot: todavía no llega ningún aviso"
+    : on ? "Activados" : "Apagados";
+  const dias = ALERTS.dias || {};
+  for (const [id, cual] of [["avisoComprar", "comprar"], ["avisoVender", "vender"]]) {
+    $(id).setAttribute("aria-checked", dias[cual]?.on === false ? "false" : "true");
+  }
 
   const list = $("alertList");
   const arr = ALERTS.alerts || [];
   if (!arr.length) {
-    list.innerHTML = '<p class="muted small">No tienes alertas todavía. Crea una arriba 👆</p>';
+    list.innerHTML = '<p class="nota">Aún no tienes alertas.</p>';
     return;
   }
   list.innerHTML = "";
   arr.forEach((a, i) => {
     const m = AL_METRICS[a.metric] || { label: a.metric, unit: "", frac: 2 };
     const active = a.active !== false;
-    const op = a.op === ">=" ? "≥" : "≤";
+    const op = a.op === ">=" ? "sube a" : "baja a";
     const item = document.createElement("div");
     item.className = "alert-item" + (active ? "" : " off");
     item.innerHTML =
       `<div class="ai-main">
          <div class="ai-title">${escapeHtml(m.label)} ${op} ${fmt(a.value, m.frac)} ${escapeHtml(m.unit)}</div>
-         <div class="ai-sub"><span class="badge ${active ? "on" : "fired"}">${active ? "activa" : "disparada"}</span></div>
+         <div class="ai-sub">${active ? "Activa" : "Ya avisó"}</div>
        </div>
-       <button class="ai-btn" data-act="${active ? "del" : "act"}" data-i="${i + 1}">${active ? "🗑️ Borrar" : "↺ Activar"}</button>`;
+       <button class="ai-btn link-btn${active ? " suave" : ""}" data-act="${active ? "del" : "act"}" data-i="${i + 1}">${active ? "Borrar" : "Activar"}</button>`;
     list.appendChild(item);
   });
   list.querySelectorAll(".ai-btn").forEach((btn) => {
@@ -802,7 +853,17 @@ function toggleNotify() {
   renderAlerts();
 }
 
+function toggleDia(cual) {
+  const dias = ALERTS.dias || (ALERTS.dias = {});
+  const next = dias[cual]?.on === false;
+  sendBotCommand(`/dia ${cual} ${next ? "on" : "off"}`, next ? "Activando el aviso…" : "Apagando el aviso…");
+  dias[cual] = { ...dias[cual], on: next };   // feedback inmediato (el bot lo confirma luego)
+  renderAlerts();
+}
+
 function setupAlerts() {
+  $("avisoComprar").addEventListener("click", () => toggleDia("comprar"));
+  $("avisoVender").addEventListener("click", () => toggleDia("vender"));
   $("alCreate").addEventListener("click", createAlert);
   $("notifyToggle").addEventListener("click", toggleNotify);
   $("alRefresh").addEventListener("click", () => { loadAlerts(); toast("Alertas actualizadas"); });
@@ -828,6 +889,18 @@ function calcNum(texto) {
 const round2 = (n) => Number(n.toFixed(2));
 // Formatea para escribir en una casilla editable: coma decimal, sin separador de miles.
 const toField = (n, frac = 2) => Number(n.toFixed(frac)).toString().replace(".", ",");
+
+// Lo que calcula la app se muestra con punto de miles ("55.442,58"). Al entrar a editarlo se
+// quita: borrar una cifra de "55.442" dejaría "55.44", que son 55 con 44 céntimos.
+function ponerMonto(el, n) {
+  const editando = el === document.activeElement;
+  el._monto = n ? n : null;
+  el.value = !n ? "" : editando ? toField(n) : fmt(n);
+}
+function montoEditable(el) {
+  el.addEventListener("focus", () => { if (el._monto && el.value === fmt(el._monto)) el.value = toField(el._monto); });
+  el.addEventListener("blur", () => { if (el._monto && el.value === toField(el._monto)) el.value = fmt(el._monto); });
+}
 
 // Quita lo que no es número (letras, espacios, "Bs."), sin tocar puntos ni comas.
 const limpiarMonto = (v) => String(v).replace(/bs\.?/gi, "").replace(/[^\d.,]/g, "");
@@ -868,8 +941,7 @@ function cursorAlFinal(el) {
   }, 0));
 }
 const calcRow = (label, value, unit, frac = 2, approx = false) =>
-  `<div class="calc-row"><span class="cr-label">${label}</span>` +
-  `<span class="cr-value">${approx ? "≈ " : ""}${fmt(value, frac)}<small>${unit}</small></span></div>`;
+  `<div class="fila"><span>${label}</span><span class="valor">${approx ? "≈ " : ""}${fmt(value, frac)} ${unit}</span></div>`;
 
 // source = "usd" | "bs" | "cop": casilla que el usuario editó (no se reescribe).
 // La casilla de bolívares usa la tasa BCV (es el valor oficial del dólar).
@@ -890,31 +962,55 @@ function recalc(source) {
   if (capped) usd = MAX_FIELD_VALUE;
 
   _calcLock = true;
-  if (capped || source !== "usd") $("calcUsd").value = usd ? toField(usd, 2) : "";
-  if (capped || source !== "bs")  $("calcBs").value  = (usd && bcv) ? toField(usd * bcv, 2) : "";
+  if (capped || source !== "usd") ponerMonto($("calcUsd"), usd);
+  if (capped || source !== "bs")  ponerMonto($("calcBs"), usd * (bcv || 0));
   if (capped || source !== "cop") $("calcCop").value = (usd && cop) ? fmt(usd * cop, 0) : "";   // pesos con punto de mil
   _calcLock = false;
+  pintarSumar();
   if (capped) toast("Máximo: 99.999.999 dólares");
 
-  const ref = $("calcRef");
-  if (!usd) { ref.innerHTML = '<p class="muted small">Escribe un monto arriba 👆</p>'; return; }
+  // la cuenta de abajo: con la casilla vacía se muestra la de 1 dólar
+  const n = usd || 1, mia = last.tasaDe === "manual";
+  if (!ves || !bcv || !vesCompra) { pintarGana("Sin precio de Binance por ahora", "--", ""); return; }
+  // Lo que ahorra quien tiene dólares: vende en Binance (ves_compra) solo los necesarios para pagar en bolívares al BCV.
+  const c2 = (x) => Math.round(x * 100) / 100, vendes = c2(n * bcv / vesCompra), ahorro = c2(c2(n) - vendes);
+  const porc = `${fmt(Math.abs(ahorroPct(bcv, vesCompra)), 1)}\u00a0%`, donde = mia ? "A tu tasa" : "Al BCV", gana = vesCompra >= bcv;
+  pintarGana(gana ? `${donde} ahorras ${porc}` : `${donde} pagas ${porc} de más`, `${fmt(Math.abs(ahorro))}\u00a0$`,
+    `Pagas ${fmt(n)}\u00a0$ vendiendo ${gana ? "solo " : ""}${fmt(vendes)}\u00a0$`);
+  const [enBcv, enBinance] = $("brechaCalc").querySelectorAll(".br-valor");
+  enBcv.textContent = `${fmt(n * bcv)} Bs`;
+  enBinance.textContent = `≈ ${fmt(n * vesCompra)} Bs`;
+  pintarBrecha("brechaCalc", bcv, vesCompra, mia);
+  $("calcFilas").innerHTML =
+    calcRow(gana ? "Ahorro en bolívares" : "De más en bolívares", Math.abs(n * (vesCompra - bcv)), "Bs", 2, true) +
+    calcRow(`Comprar ${fmt(n)} USDT cuesta`, n * ves, "Bs", 2, true);
+  // lo normal, medido con 3 meses de datos: 95 de cada 100 veces varía menos de 1 %
+  $("calcMargen").textContent = `Puede variar ± ${fmt(n * vesCompra * 0.01, n * vesCompra >= 1000 ? 0 : 2)} Bs`;
+}
 
-  const bsBcv = usd * bcv;               // lo que cuestan al BCV
-  const usdtEnBinance = ves ? bsBcv / ves : 0;   // esos Bs convertidos a USDT en Binance
-  const pct = ves ? ((ves - bcv) / ves) * 100 : 0;
+// Trazo del ahorro de los últimos 7 días, junto a la cifra de la calculadora.
+function pintarTrazo() {
+  const v = resumir(filterByRange(effHistory(), 7), 40).map((r) => ahorroPct(r.bcv, r.ves_compra)).filter((n) => n != null);
+  const svg = $("calcTrazo");
+  svg.toggleAttribute("hidden", v.length < 5);
+  if (v.length < 5) return;
+  const min = Math.min(...v), alto = Math.max(...v) - min || 1;
+  const pts = v.map((n, i) => [(i / (v.length - 1)) * 112 + 4, 28 - ((n - min) / alto) * 22]);
+  svg.querySelector("path").setAttribute("d", "M" + pts.map((p) => p.map((n) => n.toFixed(1)).join(" ")).join("L"));
+  const [x, y] = pts[pts.length - 1];
+  svg.querySelector("circle").setAttribute("cx", x); svg.querySelector("circle").setAttribute("cy", y);
+}
 
-  let rows = "";
-  if (ves) rows += calcRow(`🔄 Esos ${fmt(bsBcv)} Bs en Binance`, usdtEnBinance, "USDT", 2, true);
-  if (ves) rows += calcRow(`🟡 Comprar ${fmt(usd)} USDT en Binance cuesta`, usd * ves, "Bs", 2, true);
-  if (vesCompra) rows += calcRow(`🟢 Vender ${fmt(usd)} USDT en Binance te da`, usd * vesCompra, "Bs", 2, true);
-  if (ves) rows += calcRow(`💰 Ahorro comprando ${last.tasaDe === "manual" ? "a tu tasa" : "al BCV"}`, pct, "%");
-  rows += '<p class="muted small">ℹ️ Los precios de Binance son aproximados — cambian minuto a minuto. ' +
-    (last.tasaDe === "manual" ? "La tasa del BCV es la que pusiste tú.</p>" : "El BCV es exacto.</p>");
-  ref.innerHTML = rows;
+function pintarGana(...textos) {
+  $("calcGana").querySelectorAll("span").forEach((el, i) => { el.textContent = textos[i]; });
+  $("calcGana").querySelector(".cifra").classList.toggle("larga", textos[1].length > 14);   // cifras enormes: más pequeñas para que quepan
 }
 
 let _calcSource = "usd";   // última casilla que editó el usuario
-function renderCalc() { recalc(_calcSource); }   // refresco al abrir la pestaña / cargar datos
+function renderCalc() {
+  recalc(_calcSource);
+  if ($("camara")?.open && typeof pintarPrecio === "function") pintarPrecio();   // llegaron tasas con la cámara abierta
+}   // refresco al abrir la pestaña / cargar datos
 
 function setupCalc() {
   const wire = (id, src) => {
@@ -926,16 +1022,34 @@ function setupCalc() {
   };
   wire("calcUsd", "usd");
   wire("calcBs", "bs");
+  montoEditable($("calcUsd"));
+  montoEditable($("calcBs"));
   wire("calcCop", "cop");   // pesos: solo dígitos y punto de mil
 }
 
-// "Limpiar" (botón ↺ del header): vuelve al estado inicial — 1 dólar de referencia
-// "Todos los bancos" y tasa automática. De paso refresca los datos (aunque ya se actualizan solos).
+// El lector de precios vive en camara.js y se descarga solo al usarlo.
+let _camara = null;
+function setupCamara() {
+  const btn = $("camAbrir");
+  if (!btn) return;
+  btn.addEventListener("click", async (e) => {
+    const conTeclado = e.detail === 0;
+    _camara ||= new Promise((ok, mal) => {
+      const s = document.createElement("script");
+      s.src = "camara.js?v=61";
+      s.onload = ok;
+      s.onerror = () => { s.remove(); mal(); };
+      document.head.appendChild(s);
+    });
+    try { await _camara; } catch { _camara = null; toast("No se pudo abrir la cámara. Revisa tu conexión."); return; }
+    if (typeof abrirCamara === "function") abrirCamara(conTeclado);
+    else toast("Tu navegador es muy antiguo para usar la cámara.");
+  });
+}
+
+// "Limpiar": vuelve al estado inicial — 1 dólar de referencia
+// y tasa automática. De paso refresca los datos (aunque ya se actualizan solos).
 function clearCalc() {
-  // banco -> todos (general)
-  BANCO = "";
-  localStorage.setItem("divi-banco", "");
-  document.querySelectorAll(".banco-select").forEach((s) => { s.value = ""; });
   // tasa -> automática (la que escribió el usuario queda guardada en su casilla)
   guardarTasa({ modo: "auto" });
   mostrarModoTasa("auto");
@@ -946,11 +1060,7 @@ function clearCalc() {
   _calcSource = "usd";
   if (DATA) { computeEffective(); renderNumbers(); renderCharts(); }
   recalc("usd");
-  // feedback: una sola vuelta rápida del ↺ (no el giro infinito de carga). Los datos
-  // ya se refrescan solos, así que limpiar es instantáneo (sin esperar a la red).
-  const btn = $("refreshBtn");
-  if (btn) { btn.classList.remove("spin-once"); void btn.offsetWidth; btn.classList.add("spin-once"); }
-  toast("Listo: 1 dólar · todos los bancos · tasa automática");
+  toast("1 dólar y tasa automática");
 }
 
 // ============ NOTICIAS ============
@@ -987,15 +1097,23 @@ async function loadNews() {
   }
   renderNews();
 }
+const NOTICIAS_INICIO = 6;
+let _todasNoticias = false;
 function renderNews() {
   const list = $("newsList");
   const items = NEWS.items || [];
   if (!items.length) {
-    list.innerHTML = '<p class="muted small">No hay noticias por ahora. Vuelve más tarde.</p>';
+    list.innerHTML = '<p class="nota">No hay noticias por ahora. Vuelve más tarde.</p>';
     return;
   }
   list.innerHTML = "";
-  items.forEach((n) => {
+  // el mismo titular llega de varios medios: se deja el primero
+  const vistos = new Set(), unicas = items.filter((n) => {
+    const k = stripSource(n.title).toLowerCase().replace(/[^a-záéíóúñ0-9]+/g, " ").trim();
+    return !vistos.has(k) && vistos.add(k);
+  });
+  $("newsMas").hidden = _todasNoticias || unicas.length <= NOTICIAS_INICIO;
+  unicas.slice(0, _todasNoticias ? undefined : NOTICIAS_INICIO).forEach((n) => {
     const a = document.createElement("a");
     a.className = "news-item";
     a.href = n.link || "#";
@@ -1003,7 +1121,7 @@ function renderNews() {
     a.rel = "noopener";
     a.innerHTML =
       `<div class="news-title">${escapeHtml(stripSource(n.title))}</div>` +
-      `<div class="news-meta">${escapeHtml(n.source || "")}${n.source && n.ts ? " · " : ""}${timeAgo(n.ts)}</div>`;
+      `<div class="news-meta">${escapeHtml(n.source || "")}${n.source && n.ts ? ", " : ""}${timeAgo(n.ts)}</div>`;
     list.appendChild(a);
   });
 }
@@ -1015,7 +1133,6 @@ function renderNews() {
 // detrás: apenas aterriza el dato nuevo, el reloj salta a la próxima corrida sin
 // quedarse pegado en "actualizando".
 const CRON_MINUTES = [0, 15, 30, 45];
-const ARRIVAL_MS = 3.5 * 60000;   // retraso típico: corrida + commit + CDN
 
 function nextCronTime() {
   const now = Date.now();
@@ -1035,8 +1152,6 @@ let _lastAutoRefresh = 0;
 let _esperando = false;   // hay una corrida reciente cuyo dato aún no llega
 
 function tickCountdown() {
-  const el = $("nextUpdate");
-  if (!el) return;
   const now = Date.now();
   const nextCron = nextCronTime();
   const lastCron = nextCron - 15 * 60000;   // la corrida más reciente
@@ -1054,20 +1169,12 @@ function tickCountdown() {
       refresh(false);
     }
   } else {
-    if (_esperando && fresco) toast("Tasas actualizadas ✅");
+    if (_esperando && fresco) toast("Tasas actualizadas");
     _esperando = false;
   }
 
-  // el reloj apunta a la llegada estimada del dato (corrida + ~3,5 min); solo si
-  // el dato se retrasa más de eso se muestra "actualizando"
-  const target = ((fresco || !enVentana) ? nextCron : lastCron) + ARRIVAL_MS;
-  const ms = target - now;
-  if (ms > 0) {
-    const m = Math.floor(ms / 60000), s = Math.floor((ms % 60000) / 1000);
-    el.textContent = `⏳ Próxima actualización en ${m}:${String(s).padStart(2, "0")} min`;
-  } else {
-    el.textContent = "🔄 Actualizando datos…";
-  }
+  const hace = upTs ? timeAgo(upTs).replace("hace", "Hace") : "";
+  if ($("fresco").textContent !== hace) $("fresco").textContent = hace;
 
   // Con corridas cada 15 min, si los datos llevan >50 min sin cambiar es que
   // se saltaron varias: avisa y reintenta la carga cada 3 min hasta ponerse al día.
@@ -1076,8 +1183,7 @@ function tickCountdown() {
   if (note) {
     note.hidden = !stale;
     if (stale) {
-      note.textContent = `⚠️ Los datos tienen ${timeAgo(upTs).replace("hace ", "")} de retraso ` +
-        `(GitHub a veces salta corridas del cron). Reintentando automáticamente…`;
+      note.textContent = `Las tasas llevan ${timeAgo(upTs).replace("hace ", "")} sin actualizarse. Seguimos intentando.`;
       if (Date.now() - _lastAutoRefresh > 3 * 60000) {
         _lastAutoRefresh = Date.now();
         refresh(false);
@@ -1095,7 +1201,7 @@ function showUpdateBanner() {
   bar.id = "updateBanner";
   bar.className = "update-banner";
   bar.innerHTML =
-    '<span>✨ Hay una nueva versión de Divi</span>' +
+    '<span>Hay una versión nueva</span>' +
     '<button id="updateBtn">Actualizar</button>';
   document.body.appendChild(bar);
   $("updateBtn").addEventListener("click", () => location.reload());
@@ -1179,8 +1285,8 @@ function renderTasa(t) {
   $("tasaNote").textContent = nota;
   // el euro solo lleva marca si de verdad está usando la tasa elegida
   const marcaEur = t.tasaDe === "manual" && !TASA.eur ? "" : marca;
-  ["bcvTag", "eurUsdTag", "calcTag"].forEach((id) => cambiarTexto($(id), marca && ` · ${marca}`));
-  cambiarTexto($("eurTag"), marcaEur && ` · ${marcaEur}`);
+  ["bcvTag", "eurUsdTag", "calcTag"].forEach((id) => cambiarTexto($(id), marca && `, ${marca}`));
+  cambiarTexto($("eurTag"), marcaEur && `, ${marcaEur}`);
 }
 
 // Cambia un texto con un fundido corto. La primera vez, o si el sistema pide menos
@@ -1282,34 +1388,14 @@ function setupTasa() {
   }));
 }
 
-// ============ SELECTOR DE BANCO (precio Binance) ============
-// Hay dos selectores (Bolívar y Calculadora) que comparten estado: clase .banco-select.
-function setupBanco() {
-  const sels = [...document.querySelectorAll(".banco-select")];
-  if (!sels.length) return;
-  const opts = '<option value="">Todos los bancos (general)</option>' +
-    Object.entries(BANK_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
-  sels.forEach((sel) => {
-    sel.innerHTML = opts;            // BANK_LABELS son constantes confiables
-    sel.value = BANCO;
-    sel.addEventListener("change", () => {
-      BANCO = sel.value;
-      localStorage.setItem("divi-banco", BANCO);
-      sels.forEach((s) => { if (s !== sel) s.value = BANCO; });   // mantiene ambos en sync
-      if (DATA) { computeEffective(); renderNumbers(); renderCharts(); renderCalc(); }
-    });
-  });
-}
-
 // ============ SELECTOR DE MONEDA ============
 function setupMoneda() {
   document.querySelectorAll("#monedaBar .moneda-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.moneda === MONEDA);
+    if (b.dataset.moneda === MONEDA) marcarSegmento(b);
     b.addEventListener("click", () => {
       MONEDA = b.dataset.moneda;
       localStorage.setItem("divi-moneda", MONEDA);
-      document.querySelectorAll("#monedaBar .moneda-btn")
-        .forEach((x) => x.classList.toggle("active", x === b));
+      marcarSegmento(b);
       if (DATA) { renderNumbers(); renderCharts(); }
     });
   });
@@ -1339,14 +1425,20 @@ function prefillCalcFromUrl() {
 document.addEventListener("DOMContentLoaded", async () => {
   setupTabs();
   setupRanges();
+  setupHoy();
   setupAlerts();
   setupCalc();
+  setupCamara();
+  setupCompra();
   setupMoneda();
   setupFinde();
   setupTasa();
-  setupBanco();
+  $("newsMas").addEventListener("click", () => { _todasNoticias = true; renderNews(); });
   $("newsRefresh").addEventListener("click", () => { loadNews(); toast("Noticias actualizadas"); });
-  $("refreshBtn").addEventListener("click", clearCalc);   // botón de header = Limpiar (los datos se refrescan solos)
+  $("refreshBtn").addEventListener("click", clearCalc);   // Limpiar (los datos se refrescan solos)
+  document.fonts?.ready.then(() => { if (DATA) renderCharts(); });   // las gráficas no se redibujan solas al llegar la letra
+  $("cargaReintentar").addEventListener("click", () => refresh(false));
+  addEventListener("online", () => { if (!DATA) refresh(false); });
   await refresh(false);
   renderCalc();
   prefillCalcFromUrl();
