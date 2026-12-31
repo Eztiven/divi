@@ -14,9 +14,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Divi" />
 
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=46" />
   <script defer src="vendor/chart.umd.min.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="app.js?v=46"></script>
 </head>
 <body>
   <header class="app-header">
@@ -27,7 +27,7 @@
         <p class="subtitle">Dólar · BCV, Binance y Peso</p>
       </div>
     </div>
-    <button id="refreshBtn" class="icon-btn" title="Limpiar (1 dólar · todos los bancos)" aria-label="Limpiar: volver a 1 dólar y todos los bancos">↺</button>
+    <button id="refreshBtn" class="icon-btn" title="Limpiar (1 dólar · todos los bancos · tasa automática)" aria-label="Limpiar: volver a 1 dólar, todos los bancos y tasa automática">↺</button>
   </header>
 
   <nav class="tabs" role="tablist" aria-label="Secciones">
@@ -54,10 +54,31 @@
 
       <p class="weekend-note" id="weekendNote" hidden></p>
 
-      <details class="rate-settings">
+      <details class="rate-settings" id="rateSettings">
         <summary>⚙️ Ajustes de tasa</summary>
         <div class="finde-setting">
-          <span>Tasa en fin de semana/feriado:</span>
+          <label for="tasaSelect">Tasa del BCV:</label>
+          <select id="tasaSelect" class="nice-select" aria-describedby="tasaNote">
+            <option value="auto" id="tasaOptAuto">Automática</option>
+            <option value="siguiente" id="tasaOptSig">La siguiente, apenas el BCV la publique</option>
+            <option value="manual">Poner la mía</option>
+          </select>
+          <p class="small" id="tasaNote" role="status"></p>
+        </div>
+        <form class="tasa-form" id="tasaForm" aria-label="Poner mi tasa" novalidate hidden>
+          <label class="field">
+            <span>Bs por dólar</span>
+            <input id="tasaUsd" name="tasaUsd" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 950,77" aria-describedby="tasaError" />
+          </label>
+          <label class="field">
+            <span>Bs por euro (opcional)</span>
+            <input id="tasaEur" name="tasaEur" type="text" inputmode="decimal" autocomplete="off" placeholder="Automática" aria-describedby="tasaError" />
+          </label>
+          <p class="tasa-error" id="tasaError" role="alert"></p>
+          <button type="submit" class="btn-primary">Usar esta tasa</button>
+        </form>
+        <div class="finde-setting" id="findeRow">
+          <label for="findeSelect">Tasa en fin de semana/feriado:</label>
           <select id="findeSelect" class="nice-select">
             <option value="habil">la del próximo día hábil (lunes)</option>
             <option value="viernes">la del viernes (último publicado)</option>
@@ -80,9 +101,12 @@
 
       <div class="cards" id="cardsUsd">
         <div class="rate-card">
-          <p class="rate-name">Dólar BCV</p>
+          <div class="tasa-fila">
+            <p class="rate-name">Dólar BCV</p>
+            <button type="button" class="link-btn tasa-btn" hidden></button>
+          </div>
           <p class="rate-value" id="bcvValue">--</p>
-          <p class="rate-meta">Bs por dólar</p>
+          <p class="rate-meta">Bs por dólar<span class="card-bank tasa-fade" id="bcvTag"></span></p>
         </div>
         <div class="rate-card accent">
           <p class="rate-name"><span id="usdtCardName">Dólar USDT</span></p>
@@ -93,14 +117,17 @@
 
       <div class="cards" id="cardsEur" hidden>
         <div class="rate-card accent">
-          <p class="rate-name">Euro BCV</p>
+          <div class="tasa-fila">
+            <p class="rate-name">Euro BCV</p>
+            <button type="button" class="link-btn tasa-btn" hidden></button>
+          </div>
           <p class="rate-value" id="eurBcvValue">--</p>
-          <p class="rate-meta">Bs por euro</p>
+          <p class="rate-meta">Bs por euro<span class="card-bank tasa-fade" id="eurTag"></span></p>
         </div>
         <div class="rate-card">
           <p class="rate-name">Dólar BCV</p>
           <p class="rate-value" id="eurUsdBcvValue">--</p>
-          <p class="rate-meta">Bs por dólar</p>
+          <p class="rate-meta">Bs por dólar<span class="card-bank tasa-fade" id="eurUsdTag"></span></p>
         </div>
       </div>
 
@@ -276,10 +303,13 @@
           <span>💵 Dólares (USD)</span>
           <input id="calcUsd" type="text" inputmode="decimal" placeholder="0" value="1" />
         </label>
-        <label class="field">
-          <span>🇻🇪 Bolívares (Bs) · BCV</span>
+        <div class="field">
+          <div class="tasa-fila">
+            <label for="calcBs">🇻🇪 Bolívares (Bs) · BCV<span class="card-bank tasa-fade" id="calcTag"></span></label>
+            <button type="button" class="link-btn tasa-btn" hidden></button>
+          </div>
           <input id="calcBs" type="text" inputmode="decimal" placeholder="0" />
-        </label>
+        </div>
         <label class="field">
           <span>🇨🇴 Pesos (COP) · Binance</span>
           <input id="calcCop" type="text" inputmode="decimal" placeholder="0" />

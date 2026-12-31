@@ -125,6 +125,58 @@ function computeEffective() {
     }
   }
 }
+
+// ---- tasa BCV elegida por el usuario ----
+// 'auto'      = la que resuelve computeEffective (vigente / regla de findes)
+// 'siguiente' = la que el BCV ya publicó con fecha valor posterior a la vigente
+// 'manual'    = la que escribió el usuario (el euro es opcional)
+// Solo cambia la tasa ACTUAL (tasaActual); el historial y las gráficas siguen
+// mostrando lo que de verdad publicó el BCV.
+const TASA_KEY = "divi-tasa";
+const TASA_MAX = 10000000;
+const tasaValida = (n) => typeof n === "number" && Number.isFinite(n) && n > 0 && n <= TASA_MAX;
+function leerTasa() {
+  try {
+    const t = JSON.parse(localStorage.getItem(TASA_KEY)) || {};
+    const usd = tasaValida(t.usd) ? t.usd : null;
+    const eur = tasaValida(t.eur) ? t.eur : null;
+    const modo = t.modo === "siguiente" || (t.modo === "manual" && usd) ? t.modo : "auto";
+    const fecha = Number.isFinite(t.fecha) ? t.fecha : null;   // cuándo la escribió
+    return { modo, usd, eur, fecha };
+  } catch (_) { return { modo: "auto", usd: null, eur: null, fecha: null }; }
+}
+let TASA = leerTasa();
+function guardarTasa(cambios) {
+  TASA = { ...TASA, ...cambios };
+  localStorage.setItem(TASA_KEY, JSON.stringify(TASA));
+}
+
+// La tasa ya publicada para el próximo día hábil, o null si aún no hay una más
+// nueva que la vigente. La fecha manda: antes de un feriado no es "la de mañana".
+function tasaSiguiente(r) {
+  // el dato viene de leer la página del BCV: si llega dañado, es como si no hubiera
+  if (!r || !tasaValida(r.bcv_next)) return null;
+  const sig = Date.parse(r.bcv_next_date), vig = Date.parse(r.bcv_date || r.t);
+  if (!Number.isFinite(sig) || !Number.isFinite(vig)) return null;
+  if (caracasDay(sig) <= caracasDay(vig)) return null;
+  return {
+    bcv: r.bcv_next,
+    eur_bcv: tasaValida(r.eur_bcv_next) ? r.eur_bcv_next : null,
+    fecha: r.bcv_next_date,
+  };
+}
+
+// Último punto con la tasa elegida ya aplicada. `tasaDe` dice de dónde salió.
+function tasaActual() {
+  const h = effHistory();
+  const last = h[h.length - 1];
+  if (TASA.modo === "manual") {
+    return { ...last, bcv: TASA.usd, eur_bcv: TASA.eur ?? last.eur_bcv, tasaDe: "manual" };
+  }
+  const sig = TASA.modo === "siguiente" ? tasaSiguiente(last) : null;
+  if (sig) return { ...last, bcv: sig.bcv, eur_bcv: sig.eur_bcv ?? last.eur_bcv, tasaDe: "siguiente" };
+  return { ...last, tasaDe: "auto" };
+}
 const effHistory = () => (EFF.length ? EFF : ((DATA && DATA.history) || []));
 const ranges = { bolivar: 7, peso: 7, ahorro: 7, dolarbcv: 7 };   // dias (o "custom") por grafica
 const customRange = { bolivar: {}, peso: {}, ahorro: {}, dolarbcv: {} };  // { from, to } en ms
@@ -187,16 +239,17 @@ async function loadData() {
 // ============ RENDER NUMEROS ============
 function renderNumbers() {
   const h = effHistory();
-  const last = h[h.length - 1];
+  const last = tasaActual();
+  renderTasa(last);
 
   // ---- Bolívar / Euro ----
   if (esEuro()) {
     const e = last.eur_bcv, d = last.bcv;
     const ratio = (e && d) ? e / d : null;
-    $("heroLabel").textContent = "1 euro al BCV equivale a";
+    $("heroLabel").textContent = last.tasaDe === "manual" ? "1 euro, con tu tasa, equivale a" : "1 euro al BCV equivale a";
     $("ahorroPct").textContent = ratio != null ? `${fmt(ratio, 3)} $` : "--";
     $("ahorroDetalle").textContent = (e && d)
-      ? `Euro ${fmt(e)} Bs · Dólar ${fmt(d)} Bs · +${fmt(e - d)} Bs por unidad`
+      ? `Euro ${fmt(e)} Bs · Dólar ${fmt(d)} Bs · ${e >= d ? "+" : "−"}${fmt(Math.abs(e - d))} Bs por unidad`
       : "";
     $("eurBcvValue").textContent = fmt(e);
     $("eurUsdBcvValue").textContent = fmt(d);
@@ -205,10 +258,10 @@ function renderNumbers() {
     const pBcv = last[a.bcvKey], pMkt = last[a.mktKey];
     const pct = ahorroPct(pBcv, pMkt);
     $("ahorroPct").textContent = pct == null ? "--%" : `${fmt(pct)}%`;
-    $("heroLabel").textContent = `Te ahorras comprando al BCV vs ${a.nombre}`;
+    $("heroLabel").textContent = `Te ahorras comprando ${last.tasaDe === "manual" ? "a tu tasa" : "al BCV"} vs ${a.nombre}`;
     if (pBcv && pMkt) {
       $("ahorroDetalle").textContent =
-        `${a.bcvLabel} ${fmt(pBcv)} · ${a.mktLabel} ${fmt(pMkt)} → ahorras Bs ${fmt(pMkt - pBcv)}`;
+        `${last.tasaDe === "manual" ? "Tu tasa" : a.bcvLabel} ${fmt(pBcv)} · ${a.mktLabel} ${fmt(pMkt)} → ${pMkt >= pBcv ? "ahorras" : "pagas de más"} Bs ${fmt(Math.abs(pMkt - pBcv))}`;
     }
     $("bcvValue").textContent = fmt(last.bcv);                       // BCV exacto
     $("vesVentaValue").textContent = "≈ " + fmt(last.ves_venta);     // Binance: aproximado
@@ -223,7 +276,7 @@ function renderNumbers() {
   const bn = $("bancoNote");
   if (bn) {
     if (!BANCO) {
-      bn.textContent = "Precio general de Binance (≈ aprox., cambia minuto a minuto). El BCV es exacto.";
+      bn.textContent = "Precio general de Binance (≈ aprox., cambia minuto a minuto).";
     } else if (last.bk && last.bk[BANCO]) {
       bn.textContent = `Promedio de ${BANK_LABELS[BANCO] || BANCO} en Binance (≈ aprox., cambia minuto a minuto).`;
     } else {
@@ -235,7 +288,9 @@ function renderNumbers() {
   const wn = $("weekendNote");
   if (esFinDeSemana()) {
     wn.hidden = false;
-    const cual = MODO_FINDE === "viernes"
+    const cual = last.tasaDe === "manual" ? "estás viendo la tasa que pusiste tú"
+      : last.tasaDe === "siguiente" ? "estás viendo la siguiente ya publicada"
+      : MODO_FINDE === "viernes"
       ? "estás viendo la del viernes (último día publicado)"
       : "estás viendo la del próximo día hábil (lunes)";
     wn.textContent = `📅 Fin de semana: el BCV no cambia sáb/dom — ${cual}. El USDT/Euro sí siguen moviéndose.`;
@@ -277,6 +332,7 @@ function renderSemaforo() {
   if (esEuro()) return;   // el semáforo es para el dólar
   const prim = ASSETS.usdt;
   const h = effHistory();
+  // siempre con la tasa automática: el promedio de 7 días también es de la oficial
   const last = h[h.length - 1];
   const cur = ahorroPct(last[prim.bcvKey], last[prim.mktKey]);
 
@@ -308,7 +364,8 @@ function renderSemaforo() {
   const signo = diff >= 0 ? "+" : "";
   detail.textContent =
     `Ahorro hoy ${fmt(cur)}% · promedio 7 días ${fmt(avg)}% (${signo}${fmt(diff)} pts). ` +
-    `Rango semanal: ${fmt(min)}–${fmt(max)}%.`;
+    `Rango semanal: ${fmt(min)}–${fmt(max)}%.` +
+    (tasaActual().tasaDe === "auto" ? "" : " Calculado con la tasa automática.");
 }
 
 // valor de referencia ~N ms atras para calcular variacion
@@ -796,8 +853,7 @@ const calcRow = (label, value, unit, frac = 2, approx = false) =>
 // La casilla de bolívares usa la tasa BCV (es el valor oficial del dólar).
 function recalc(source) {
   if (_calcLock || !DATA) return;
-  const h = effHistory();
-  const last = h[h.length - 1];
+  const last = tasaActual();
   const bcv = last.bcv, ves = last.ves_venta, vesCompra = last.ves_compra, cop = last.cop_venta;
 
   // todo se convierte pasando por dólares (USD)
@@ -829,8 +885,9 @@ function recalc(source) {
   if (ves) rows += calcRow(`🔄 Esos ${fmt(bsBcv)} Bs en Binance`, usdtEnBinance, "USDT", 2, true);
   if (ves) rows += calcRow(`🟡 Comprar ${fmt(usd)} USDT en Binance cuesta`, usd * ves, "Bs", 2, true);
   if (vesCompra) rows += calcRow(`🟢 Vender ${fmt(usd)} USDT en Binance te da`, usd * vesCompra, "Bs", 2, true);
-  if (ves) rows += calcRow("💰 Ahorro comprando al BCV", pct, "%");
-  rows += '<p class="muted small">ℹ️ Los precios de Binance son aproximados — cambian minuto a minuto. El BCV es exacto.</p>';
+  if (ves) rows += calcRow(`💰 Ahorro comprando ${last.tasaDe === "manual" ? "a tu tasa" : "al BCV"}`, pct, "%");
+  rows += '<p class="muted small">ℹ️ Los precios de Binance son aproximados — cambian minuto a minuto. ' +
+    (last.tasaDe === "manual" ? "La tasa del BCV es la que pusiste tú.</p>" : "El BCV es exacto.</p>");
   ref.innerHTML = rows;
 }
 
@@ -849,12 +906,15 @@ function setupCalc() {
 }
 
 // "Limpiar" (botón ↺ del header): vuelve al estado inicial — 1 dólar de referencia
-// y "Todos los bancos". De paso refresca los datos (aunque ya se actualizan solos).
+// "Todos los bancos" y tasa automática. De paso refresca los datos (aunque ya se actualizan solos).
 function clearCalc() {
   // banco -> todos (general)
   BANCO = "";
   localStorage.setItem("divi-banco", "");
   document.querySelectorAll(".banco-select").forEach((s) => { s.value = ""; });
+  // tasa -> automática (la que escribió el usuario queda guardada en su casilla)
+  guardarTasa({ modo: "auto" });
+  mostrarModoTasa("auto");
   // monto -> 1 dólar (lo inicial); las demás casillas se recalculan solas
   $("calcUsd").value = "1";
   $("calcBs").value = "";
@@ -866,7 +926,7 @@ function clearCalc() {
   // ya se refrescan solos, así que limpiar es instantáneo (sin esperar a la red).
   const btn = $("refreshBtn");
   if (btn) { btn.classList.remove("spin-once"); void btn.offsetWidth; btn.classList.add("spin-once"); }
-  toast("Listo: 1 dólar · todos los bancos");
+  toast("Listo: 1 dólar · todos los bancos · tasa automática");
 }
 
 // ============ NOTICIAS ============
@@ -1025,8 +1085,177 @@ function setupFinde() {
   sel.addEventListener("change", () => {
     MODO_FINDE = sel.value;
     localStorage.setItem("divi-finde", MODO_FINDE);
-    if (DATA) { computeEffective(); renderNumbers(); renderCharts(); }
+    if (DATA) { computeEffective(); renderNumbers(); renderCharts(); renderCalc(); }
   });
+}
+
+// ============ TASA BCV: AUTOMÁTICA / SIGUIENTE / MANUAL ============
+const fechaCorta = (iso) => new Date(iso).toLocaleDateString("es-VE", {
+  weekday: "long", day: "numeric", month: "long", timeZone: "America/Caracas",
+}).replace(",", "");
+const fechaMini = (iso) => new Date(iso).toLocaleDateString("es-VE", {
+  weekday: "short", day: "numeric", month: "short", timeZone: "America/Caracas",
+}).replace(/[.,]/g, "");
+
+// Lee una tasa escrita a mano: "950,77", "950.77", "1.014,42" o "1.014". Un solo
+// separador seguido de 3 dígitos es ambiguo (¿miles o decimales?): gana la lectura
+// más cercana a la tasa oficial. Devuelve null si no es una tasa usable.
+function leerTasaEscrita(texto, oficial) {
+  const s = String(texto).replace(/\s|bs\.?/gi, "");
+  if (!/^\d+([.,]\d+)*$/.test(s)) return null;
+  const sep = Math.max(s.lastIndexOf(","), s.lastIndexOf("."));
+  const junto = Number(s.replace(/[.,]/g, ""));
+  if (sep === -1) return tasaValida(junto) ? junto : null;
+  const decimal = Number(s.slice(0, sep).replace(/[.,]/g, "") + "." + s.slice(sep + 1));
+  const lejos = (n) => (n > 0 ? Math.abs(Math.log(n / oficial)) : Infinity);
+  const puedeSerMiles = /^\d{1,3}([.,]\d{3})+$/.test(s);
+  const n = puedeSerMiles && oficial && lejos(junto) < lejos(decimal) ? junto : decimal;
+  return tasaValida(n) ? n : null;
+}
+
+// Pone en pantalla el modo (sin guardarlo): el selector y las filas que le tocan.
+function mostrarModoTasa(modo) {
+  if (!$("tasaSelect")) return;   // página vieja en caché con este código nuevo
+  $("tasaSelect").value = modo;
+  $("tasaForm").hidden = modo !== "manual";
+  $("findeRow").hidden = modo !== "auto";
+}
+
+// Textos que dependen de la tasa en uso. `t` viene de tasaActual().
+function renderTasa(t) {
+  if (!$("tasaSelect")) return;
+  const h = effHistory();
+  const auto = h[h.length - 1];
+  const sig = tasaSiguiente(auto);
+  $("tasaOptAuto").textContent = `Automática: ${fmt(auto.bcv)} Bs`;
+  $("tasaOptSig").textContent = sig
+    ? `La del ${fechaCorta(sig.fecha)}: ${fmt(sig.bcv)} Bs`
+    : "La siguiente, apenas el BCV la publique";
+
+  renderBotonTasa(t, auto, sig);
+
+  let nota, marca = "";
+  if (t.tasaDe === "manual") {
+    const dif = ((t.bcv - auto.bcv) / auto.bcv) * 100;
+    marca = "tu tasa" + (TASA.fecha ? ` (${new Date(TASA.fecha).toLocaleDateString("es-VE", { day: "2-digit", month: "2-digit" })})` : "");
+    nota = `Usando tu tasa: ${fmt(t.bcv)} Bs por dólar` +
+      (auto.bcv ? ` (${dif >= 0 ? "+" : "−"}${fmt(Math.abs(dif))}% frente a la automática)` : "") +
+      (TASA.eur ? ` y ${fmt(TASA.eur)} Bs por euro.` : ". El euro sigue automático.");
+  } else if (t.tasaDe === "siguiente") {
+    marca = fechaMini(sig.fecha);
+    nota = `Usando la que el BCV ya publicó para el ${fechaCorta(sig.fecha)}. Avanzará sola con las próximas.`;
+  } else if (TASA.modo === "siguiente") {
+    nota = "El BCV aún no publica la siguiente; mientras tanto va la automática. Suele salir en la tarde.";
+  } else {
+    nota = sig ? `El BCV ya publicó la del ${fechaCorta(sig.fecha)}: puedes adelantarla aquí.` : "";
+  }
+  if ($("tasaSelect").value === "manual" && t.tasaDe !== "manual") {
+    nota = `Aún sin aplicar: sigues con ${fmt(t.bcv)} Bs. Escribe la tuya y toca «Usar esta tasa».`;
+  }
+  $("tasaNote").textContent = nota;
+  // el euro solo lleva marca si de verdad está usando la tasa elegida
+  const marcaEur = t.tasaDe === "manual" && !TASA.eur ? "" : marca;
+  ["bcvTag", "eurUsdTag", "calcTag"].forEach((id) => cambiarTexto($(id), marca && ` · ${marca}`));
+  cambiarTexto($("eurTag"), marcaEur && ` · ${marcaEur}`);
+}
+
+// Cambia un texto con un fundido corto. La primera vez, o si el sistema pide menos
+// movimiento, lo cambia directo. Si llega otro cambio a mitad, gana el último.
+const FUNDIDO_MS = 180;   // igual que la transición de .tasa-fade en styles.css
+function cambiarTexto(el, texto) {
+  const actual = el._destino ?? el.textContent;
+  if (texto === actual) { el._destino = texto; return; }
+  const directo = el._destino === undefined || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el._destino = texto;
+  if (directo) { el.textContent = texto; return; }
+  el.classList.add("sale");
+  clearTimeout(el._fundido);
+  el._fundido = setTimeout(() => {
+    el.textContent = el._destino;
+    el.classList.remove("sale");
+  }, FUNDIDO_MS);
+}
+
+// Botón arriba de cada tasa: «Próxima tasa» pasa a la que el BCV ya publicó y
+// «Tasa actual» regresa a la automática. Sin otra tasa a la cual pasar, no sale.
+function renderBotonTasa(t, auto, sig) {
+  let modo = "", texto, ayuda;
+  if (t.tasaDe !== "auto") {
+    modo = "auto"; texto = "Tasa actual";
+    ayuda = `Tasa actual: volver a ${fmt(auto.bcv)} Bs`;
+  } else if (sig && sig.bcv !== auto.bcv) {
+    modo = "siguiente"; texto = "Próxima tasa";
+    ayuda = `Próxima tasa: ${fmt(sig.bcv)} Bs, del ${fechaCorta(sig.fecha)}`;
+  }
+  document.querySelectorAll(".tasa-btn").forEach((btn) => {
+    btn.hidden = !modo;
+    btn.dataset.modo = modo;
+    if (!modo) return;
+    btn.setAttribute("aria-label", ayuda);
+    cambiarTexto(btn, texto);
+  });
+}
+
+function setupTasa() {
+  if (!$("tasaSelect")) return;
+  const sel = $("tasaSelect"), form = $("tasaForm");
+  const usd = $("tasaUsd"), eur = $("tasaEur"), err = $("tasaError");
+  const aplicar = () => { if (DATA) { renderNumbers(); renderCalc(); } };
+  const marcarError = (campo, msg) => {
+    [usd, eur].forEach((c) => c.setAttribute("aria-invalid", c === campo ? "true" : "false"));
+    err.textContent = msg;
+    if (!campo) return;
+    campo.closest(".field").after(err);   // el mensaje va junto a la casilla que falla
+    campo.focus();
+  };
+  // Un dedazo (95 o 9805 en vez de 950) se frena una vez; al insistir se acepta.
+  let confirmada = "";
+  const lejana = (n, oficial) => oficial && Math.abs(n / oficial - 1) > 0.15;
+
+  if (TASA.usd) usd.value = toField(TASA.usd, 4);
+  if (TASA.eur) eur.value = toField(TASA.eur, 4);
+  mostrarModoTasa(TASA.modo);
+
+  sel.addEventListener("change", () => {
+    mostrarModoTasa(sel.value);
+    if (sel.value === "manual") { aplicar(); usd.focus(); return; }   // se usa al guardar
+    marcarError(null, "");
+    guardarTasa({ modo: sel.value });
+    aplicar();
+  });
+  [usd, eur].forEach((c) => c.addEventListener("input", () => marcarError(null, "")));
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const h = effHistory();
+    const oficial = h[h.length - 1] || {};
+    const nUsd = leerTasaEscrita(usd.value, oficial.bcv);
+    if (nUsd == null) return marcarError(usd, "Escribe la tasa del dólar, por ejemplo 950,77");
+    const nEur = eur.value.trim() ? leerTasaEscrita(eur.value, oficial.eur_bcv) : null;
+    if (eur.value.trim() && nEur == null) return marcarError(eur, "Revisa la tasa del euro, o déjala vacía");
+    const firma = `${nUsd}|${nEur}`;
+    if (confirmada !== firma) {
+      const rara = lejana(nUsd, oficial.bcv) ? [usd, nUsd, oficial.bcv]
+        : nEur != null && lejana(nEur, oficial.eur_bcv) ? [eur, nEur, oficial.eur_bcv] : null;
+      if (rara) {
+        confirmada = firma;
+        return marcarError(rara[0], `¿Seguro que es ${fmt(rara[1])}? La automática es ${fmt(rara[2])}. Si está bien, toca el botón otra vez.`);
+      }
+    }
+    marcarError(null, "");
+    guardarTasa({ modo: "manual", usd: nUsd, eur: nEur, fecha: Date.now() });
+    aplicar();
+    toast(`Usando tu tasa: ${fmt(nUsd)} Bs`);
+  });
+
+  document.querySelectorAll(".tasa-btn").forEach((b) => b.addEventListener("click", () => {
+    const modo = b.dataset.modo;
+    if (!modo || !DATA) return;
+    marcarError(null, "");
+    guardarTasa({ modo });
+    mostrarModoTasa(modo);
+    aplicar();
+  }));
 }
 
 // ============ SELECTOR DE BANCO (precio Binance) ============
@@ -1090,6 +1319,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupCalc();
   setupMoneda();
   setupFinde();
+  setupTasa();
   setupBanco();
   $("newsRefresh").addEventListener("click", () => { loadNews(); toast("Noticias actualizadas"); });
   $("refreshBtn").addEventListener("click", clearCalc);   // botón de header = Limpiar (los datos se refrescan solos)

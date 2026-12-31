@@ -2,12 +2,13 @@
  * - Cachea el "app shell" para que abra offline y sea instalable.
  * - Los datos (history.json) van "network-first" para mostrar siempre lo mas fresco.
  */
-const CACHE = "divi-v39";
+// Al publicar: subir este número y el ?v= de app.js y styles.css (aquí y en index.html).
+const CACHE = "divi-v46";
 const SHELL = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  "./styles.css?v=46",
+  "./app.js?v=46",
   "./vendor/chart.umd.min.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png?v=3",
@@ -17,7 +18,7 @@ const SHELL = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {

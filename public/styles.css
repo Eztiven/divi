@@ -398,6 +398,32 @@ body {
 .rate-settings summary::-webkit-details-marker { display: none; }
 .rate-settings[open] summary { margin-bottom: 12px; }
 
+/* tasa puesta por el usuario */
+.tasa-form { margin-bottom: 16px; }
+.tasa-form .field:first-of-type { margin-top: 0; }
+.tasa-form input { font-size: 16px; min-height: 44px; }   /* 16px: iOS no hace zoom */
+.tasa-form input[aria-invalid="true"] { border-color: var(--red); }
+.tasa-error { color: var(--red); font-size: 13px; margin-top: 8px; }
+.tasa-error:empty { display: none; }
+
+/* rótulo de una tasa con «Próxima tasa» / «Tasa actual» a la derecha */
+.tasa-fila { display: flex; align-items: baseline; justify-content: space-between; column-gap: 8px; flex-wrap: wrap; }
+/* zona de toque de 44px sin agrandar la fila */
+.link-btn.tasa-btn { padding: 14px 6px; margin: -14px -6px; min-height: 0; white-space: nowrap; font-size: 13px; }
+.rate-card .tasa-btn { font-size: 12px; }
+/* el botón y la marca cambian de texto con un fundido (ver cambiarTexto) */
+.tasa-btn, .tasa-fade { transition: opacity .18s ease, transform .18s ease; }
+.tasa-fade { display: inline-block; white-space: pre; }
+.tasa-btn.sale, .tasa-fade.sale { opacity: 0; transform: translateY(-5px); }
+
+.link-btn {
+  background: none; border: none;
+  color: var(--teal-light);
+  font: inherit; font-weight: 600;
+  min-height: 44px; padding: 0 4px;
+  cursor: pointer;
+}
+
 /* chip de banco en la calculadora */
 .calc-bank { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
 .calc-bank label { font-size: 13px; color: var(--text-dim); white-space: nowrap; }
