@@ -682,7 +682,12 @@ function setupRanges() {
         const r = btn.dataset.range;
         if (r === "custom") {
           ranges[target] = "custom";
-          if (panel) panel.hidden = false;
+          if (panel) {
+            panel.hidden = false;
+            // el iPhone deja en blanco una fecha vacía: se abre con las que muestra la gráfica
+            const h = DATA ? effHistory() : [], c = panel.querySelectorAll("input");
+            if (h.length && !c[0].value && !c[1].value) [h[0], h[h.length - 1]].forEach((x, i) => { c[i].value = new Date(x.t).toLocaleDateString("en-CA"); });
+          }
         } else {
           ranges[target] = Number(r);
           if (panel) panel.hidden = true;
@@ -1036,7 +1041,7 @@ function setupCamara() {
     const conTeclado = e.detail === 0;
     _camara ||= new Promise((ok, mal) => {
       const s = document.createElement("script");
-      s.src = "camara.js?v=61";
+      s.src = "camara.js?v=63";
       s.onload = ok;
       s.onerror = () => { s.remove(); mal(); };
       document.head.appendChild(s);
@@ -1207,11 +1212,75 @@ function showUpdateBanner() {
   $("updateBtn").addEventListener("click", () => location.reload());
 }
 
+// ============ LISTAS DESPLEGABLES ============
+// El menú del teléfono tapa el recuadro y sale con otro ancho. Aquí la lista se abre dentro del mismo
+// recuadro y empuja lo de abajo. El <select> sigue guardando el valor y avisando con "change".
+function setupSelectores() {
+  document.querySelectorAll(".field select").forEach((sel) => {
+    const caja = document.createElement("div"), btn = document.createElement("button"), lista = document.createElement("ul");
+    const nombre = sel.getAttribute("aria-labelledby");
+    if (!nombre) return;   // página vieja en caché con este código nuevo
+    caja.className = "selector";
+    btn.type = "button"; btn.id = `${sel.id}Btn`;
+    lista.id = `${sel.id}Lista`; lista.hidden = true;
+    const poner = (el, attrs) => Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+    poner(btn, { role: "combobox", "aria-haspopup": "listbox", "aria-expanded": "false", "aria-controls": lista.id, "aria-labelledby": nombre });
+    poner(lista, { role: "listbox", "aria-labelledby": nombre });
+    if (sel.hasAttribute("aria-describedby")) btn.setAttribute("aria-describedby", sel.getAttribute("aria-describedby"));
+    [...sel.options].forEach((o, i) => {
+      const li = document.createElement("li");
+      li.id = `${lista.id}${i}`; li.setAttribute("role", "option");
+      li.addEventListener("click", () => elegir(i));
+      lista.append(li);
+    });
+    let marcada = 0;
+    const marcar = (i) => {
+      marcada = Math.max(0, Math.min(sel.options.length - 1, i));
+      [...lista.children].forEach((li, k) => li.classList.toggle("marcada", k === marcada));
+      btn.setAttribute("aria-activedescendant", lista.children[marcada].id);
+      lista.children[marcada].scrollIntoView({ block: "nearest" });
+    };
+    const abrir = (si) => {
+      lista.hidden = !si;
+      btn.setAttribute("aria-expanded", String(si));
+      if (si) { marcar(sel.selectedIndex); caja.scrollIntoView({ block: "nearest" }); } else btn.removeAttribute("aria-activedescendant");
+    };
+    const elegir = (i) => {
+      const cambio = i !== sel.selectedIndex;
+      sel.selectedIndex = i;
+      sel._pintar(); abrir(false); btn.focus({ preventScroll: true });
+      if (cambio) sel.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    sel._pintar = () => {
+      btn.textContent = sel.selectedOptions[0]?.textContent ?? "";
+      [...sel.options].forEach((o, i) => {
+        lista.children[i].textContent = o.textContent;
+        lista.children[i].setAttribute("aria-selected", String(o.selected));
+      });
+    };
+    btn.addEventListener("click", () => abrir(lista.hidden));
+    btn.addEventListener("keydown", (e) => {
+      const abierta = !lista.hidden, paso = { ArrowDown: 1, ArrowUp: -1, Home: -99, End: 99 }[e.key];
+      if (paso) { e.preventDefault(); if (abierta) marcar(marcada + paso); else abrir(true); }
+      else if (abierta && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); elegir(marcada); }
+      else if (abierta && (e.key === "Escape" || e.key === "Tab")) abrir(false);
+    });
+    // al soltar y no al tocar: si se cerrara antes, lo de abajo se correría bajo el dedo
+    document.addEventListener("click", (e) => { if (!lista.hidden && !caja.contains(e.target)) abrir(false); });
+    sel.hidden = true;
+    sel.after(caja); caja.append(btn, lista);
+    sel._pintar();
+  });
+}
+// Tras cambiar por código el valor o el texto de una opción
+const pintarSelector = (sel) => sel._pintar?.();
+
 // ============ MODO FIN DE SEMANA / FERIADO ============
 function setupFinde() {
   const sel = $("findeSelect");
   if (!sel) return;
   sel.value = MODO_FINDE;
+  pintarSelector(sel);
   sel.addEventListener("change", () => {
     MODO_FINDE = sel.value;
     localStorage.setItem("divi-finde", MODO_FINDE);
@@ -1247,6 +1316,7 @@ function leerTasaEscrita(texto, oficial) {
 function mostrarModoTasa(modo) {
   if (!$("tasaSelect")) return;   // página vieja en caché con este código nuevo
   $("tasaSelect").value = modo;
+  pintarSelector($("tasaSelect"));
   $("tasaForm").hidden = modo !== "manual";
   $("findeRow").hidden = modo !== "auto";
 }
@@ -1261,6 +1331,7 @@ function renderTasa(t) {
   $("tasaOptSig").textContent = sig
     ? `La del ${fechaCorta(sig.fecha)}: ${fmt(sig.bcv)} Bs`
     : "La siguiente, apenas el BCV la publique";
+  pintarSelector($("tasaSelect"));
 
   renderBotonTasa(t, auto, sig);
 
@@ -1430,6 +1501,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupCalc();
   setupCamara();
   setupCompra();
+  setupSelectores();
   setupMoneda();
   setupFinde();
   setupTasa();

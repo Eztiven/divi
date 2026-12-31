@@ -16,11 +16,13 @@
   <meta name="apple-mobile-web-app-title" content="Divi" />
 
   <link rel="preload" href="vendor/fuentes/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=61" />
+  <link rel="preload" as="image" href="monedas/bs-a.webp?v=1" />
+  <link rel="preload" as="image" href="monedas/usd-a.webp?v=1" />
+  <link rel="stylesheet" href="styles.css?v=63" />
   <script defer src="vendor/chart.umd.min.js"></script>
-  <script defer src="dias.js?v=61"></script>
-  <script defer src="compra.js?v=61"></script>
-  <script defer src="app.js?v=61"></script>
+  <script defer src="dias.js?v=63"></script>
+  <script defer src="compra.js?v=63"></script>
+  <script defer src="app.js?v=63"></script>
 </head>
 <body>
   <svg width="0" height="0" class="iconos" aria-hidden="true">
@@ -37,7 +39,7 @@
   </svg>
   <!-- Tapa la app hasta que llegan las primeras tasas (terminarCarga en app.js) -->
   <div class="carga" id="carga">
-    <div class="monedas" aria-hidden="true"><span class="moneda bs">Bs</span><span class="moneda usd">$</span></div>
+    <div class="monedas" aria-hidden="true"><i class="moneda bs"></i><i class="moneda usd"></i></div>
     <progress class="solo-lector" id="cargaProgreso" aria-label="Cargando las tasas"></progress>
     <p id="cargaTexto" role="status">Cargando las tasas…</p>
     <button type="button" class="btn-secundario" id="cargaReintentar" hidden>Reintentar</button>
@@ -201,13 +203,13 @@
 
           <details class="rate-settings tarjeta" id="rateSettings">
             <summary>Ajustes de tasa</summary>
-            <label class="field" for="tasaSelect"><span>Tasa del BCV</span>
-              <select id="tasaSelect" aria-describedby="tasaNote">
+            <div class="field"><span id="tasaSelectNombre">Tasa del BCV</span>
+              <select id="tasaSelect" aria-labelledby="tasaSelectNombre" aria-describedby="tasaNote">
                 <option value="auto" id="tasaOptAuto">Automática</option>
                 <option value="siguiente" id="tasaOptSig">La siguiente, apenas el BCV la publique</option>
                 <option value="manual">Poner la mía</option>
               </select>
-            </label>
+            </div>
             <p class="nota" id="tasaNote" role="status"></p>
         <form class="tasa-form" id="tasaForm" aria-label="Poner mi tasa" novalidate hidden>
           <label class="field">
@@ -222,12 +224,12 @@
           <button type="submit" class="btn-primary">Usar esta tasa</button>
         </form>
 
-            <label class="field" id="findeRow"><span>En fin de semana o feriado, usar</span>
-              <select id="findeSelect">
+            <div class="field" id="findeRow"><span id="findeSelectNombre">En fin de semana o feriado, usar</span>
+              <select id="findeSelect" aria-labelledby="findeSelectNombre">
                 <option value="habil">La del próximo día hábil</option>
                 <option value="viernes">La última publicada (viernes)</option>
               </select>
-            </label>
+            </div>
           </details>
         </div>
 
@@ -296,8 +298,8 @@
         </div>
         <div class="crear tarjeta">
           <h2>Avísame si</h2>
-          <label class="field"><span>Precio</span>
-            <select id="alMetric">
+          <div class="field"><span id="alMetricNombre">Precio</span>
+            <select id="alMetric" aria-labelledby="alMetricNombre">
               <option value="venta">Comprar USDT en Binance (Bs)</option>
               <option value="compra">Vender USDT en Binance (Bs)</option>
               <option value="bcv">Dólar BCV (Bs)</option>
@@ -305,14 +307,14 @@
               <option value="copventa">Comprar dólares en Binance (pesos)</option>
               <option value="copcompra">Vender dólares en Binance (pesos)</option>
             </select>
-          </label>
+          </div>
           <div class="dos-campos">
-            <label class="field"><span>Condición</span>
-              <select id="alOp">
+            <div class="field"><span id="alOpNombre">Condición</span>
+              <select id="alOp" aria-labelledby="alOpNombre">
                 <option value="mayor">Sube a</option>
                 <option value="menor">Baja a</option>
               </select>
-            </label>
+            </div>
             <label class="field"><span>Valor</span>
               <input id="alValue" type="text" inputmode="decimal" autocomplete="off" placeholder="1.200" />
             </label>

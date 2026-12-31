@@ -4,20 +4,24 @@
  */
 // Al publicar: subir este número y el ?v= de app.js, dias.js, compra.js y styles.css (aquí y en index.html)
 // y el de camara.js (en app.js).
-const CACHE = "divi-v61";
+const CACHE = "divi-v63";
 // El lector de la cámara (4 MB) va aparte para no descargarlo otra vez en cada versión.
 // Subir este número solo si cambia algo en vendor/ocr/.
 const CACHE_LECTOR = "divi-lector-1";
 const SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=61",
-  "./dias.js?v=61",
-  "./compra.js?v=61",
-  "./app.js?v=61",
+  "./styles.css?v=63",
+  "./dias.js?v=63",
+  "./compra.js?v=63",
+  "./app.js?v=63",
   "./vendor/chart.umd.min.js",
   "./vendor/fuentes/ibm-plex-sans.woff2",
   "./manifest.webmanifest",
+  "./monedas/bs-a.webp?v=1",
+  "./monedas/bs-b.webp?v=1",
+  "./monedas/usd-a.webp?v=1",
+  "./monedas/usd-b.webp?v=1",
   "./icons/icon-192.png?v=3",
   "./icons/icon-512.png?v=3",
   "./icons/icon-180.png?v=3",
