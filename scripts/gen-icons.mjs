@@ -68,142 +68,65 @@ function encodePNG(width, height, rgba) {
 }
 
 // ---- Dibujo del icono ----
-// Tres barras ascendentes sobre gradiente teal -> verde, cada una con un color
-// de la bandera de Venezuela (amarillo, azul, rojo). Estrella blanca sobre la
-// 1ra y 3ra, signo $ blanco sobre la 2da (despegado de la barra).
-// "Realista": esquinas redondeadas, sombras suaves, gradientes y antialiasing
-// por supersampling (3x3 muestras por pixel).
+// Una D hecha con dos flechas que se persiguen: verde (BCV) y ambar (Binance),
+// sobre fondo claro. Lienzo de 256; es el mismo trazo que el <svg> de la
+// cabecera en public/index.html: si cambia uno, cambia el otro.
 
-const clamp01 = (n) => Math.max(0, Math.min(1, n));
-const mix = (a, b, t) => a + (b - a) * t;
-const mixC = (c1, c2, t) => [mix(c1[0], c2[0], t), mix(c1[1], c2[1], t), mix(c1[2], c2[2], t)];
-const smooth = (e0, e1, x) => {
-  const t = clamp01((x - e0) / (e1 - e0));
-  return t * t * (3 - 2 * t);
-};
+const FONDO = [0xf4, 0xfa, 0xf8];
+const VERDE = [0x1f, 0xb5, 0x96];
+const AMBAR = [0xff, 0xb4, 0x3a];
+const GROSOR = 16;   // medio trazo
+const CX = 118, CY = 128, RADIO = 72;   // centro y radio de la panza de la D
 
-// Distancia firmada a un rectangulo redondeado (negativa = adentro).
-function sdRoundRect(px, py, cx, cy, hw, hh, r) {
-  const qx = Math.abs(px - cx) - (hw - r);
-  const qy = Math.abs(py - cy) - (hh - r);
-  const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-  return Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0) - r;
+const enCaja = (x, y, x0, y0, x1, y1) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+
+function distSegmento(x, y, [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - ax - t * dx, y - ay - t * dy);
 }
 
-// ¿El punto cae dentro de una estrella de 5 puntas? (poligono par-impar)
-function inStar(px, py, cx, cy, R) {
-  const pts = [];
-  for (let i = 0; i < 10; i++) {
-    const rad = i % 2 === 0 ? R : R * 0.45;
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;   // punta hacia arriba
-    pts.push([cx + rad * Math.cos(a), cy + rad * Math.sin(a)]);
-  }
-  let inside = false;
-  for (let i = 0, j = 9; i < 10; j = i++) {
-    const [xi, yi] = pts[i], [xj, yj] = pts[j];
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
+// Triangulo con las esquinas redondeadas (radio 4)
+function enPunta(x, y, v) {
+  const lado = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+  const l = [lado(v[0], v[1]), lado(v[1], v[2]), lado(v[2], v[0])];
+  if (l.every((n) => n >= 0) || l.every((n) => n <= 0)) return true;
+  return v.some((a, i) => distSegmento(x, y, a, v[(i + 1) % 3]) <= 4);
 }
 
-// ¿El punto cae dentro de un signo $? (dos arcos en "S" + barra vertical)
-function inDollar(px, py, cx, cy, h) {
-  const R = h * 0.27, w = h * 0.17;             // radio de los arcos y grosor del trazo
-  const cyTop = cy - R * 0.92, cyBot = cy + R * 0.92;
-  const ring = (ccy, a0, a1) => {
-    const d = Math.hypot(px - cx, py - ccy);
-    if (Math.abs(d - R) > w / 2) return false;
-    let a = (Math.atan2(ccy - py, px - cx) * 180) / Math.PI;   // 0 = este, 90 = arriba
-    if (a < 0) a += 360;
-    return a0 <= a1 ? a >= a0 && a <= a1 : a >= a0 || a <= a1;
-  };
-  if (ring(cyTop, 30, 270)) return true;        // curva superior (abre abajo-derecha)
-  if (ring(cyBot, 210, 90)) return true;        // curva inferior (abre arriba-izquierda)
-  // barra vertical que atraviesa el signo
-  return Math.abs(px - cx) <= w * 0.32 && Math.abs(py - cy) <= R * 0.92 + R + w * 0.55;
+const enAnillo = (x, y) => Math.abs(Math.hypot(x - CX, y - CY) - RADIO) <= GROSOR;
+const PUNTA_VERDE = [[165, 128], [215, 128], [190, 158]];
+const PUNTA_AMBAR = [[41, 164], [91, 164], [66, 134]];
+const CORTE = Math.atan2(186 - CY, 161 - CX);   // donde empieza la flecha de abajo
+
+function colorEn(x, y) {
+  if (enCaja(x, y, 50, 56, 82, 112) || enCaja(x, y, 66, 40, CX, 72) || Math.hypot(x - 66, y - 56) <= GROSOR
+    || (x >= CX && y <= CY && enAnillo(x, y)) || enPunta(x, y, PUNTA_VERDE)) return VERDE;
+  if (enCaja(x, y, 50, 162, 82, 200) || enCaja(x, y, 66, 184, CX, 216) || Math.hypot(x - 66, y - 200) <= GROSOR
+    || (x >= CX && Math.atan2(y - CY, x - CX) >= CORTE && enAnillo(x, y)) || enPunta(x, y, PUNTA_AMBAR)) return AMBAR;
+  return null;
 }
 
-function drawIcon(size, { maskable = false } = {}) {
+// escala: cuanto del icono ocupa la D. esquina: redondeo propio (0 = lo recorta el telefono)
+function drawIcon(size, { escala = 0.74, esquina = 0 } = {}) {
   const rgba = Buffer.alloc(size * size * 4);
-
-  const topC = [16, 185, 168];     // teal claro
-  const botC = [6, 95, 70];        // verde oscuro
-  const white = [255, 255, 255];
-
-  // Geometria en coords normalizadas 0..1
-  // Cada barra lleva un color de la bandera: amarillo, azul, rojo (gradiente
-  // claro arriba -> intenso abajo para darle volumen).
-  const baseline = 0.82, hw = 0.085, rad = 0.03;
-  const bars = [
-    { cx: 0.24, top: 0.585, light: [255, 219, 70], dark: [241, 186, 8] },    // amarillo
-    { cx: 0.50, top: 0.460, light: [45, 110, 220], dark: [0, 56, 168] },     // azul
-    { cx: 0.76, top: 0.315, light: [238, 70, 84], dark: [191, 22, 43] },     // rojo
-  ];
-  const stars = [
-    { cx: 0.24, cy: 0.490, R: 0.062 },
-    { cx: 0.76, cy: 0.220, R: 0.062 },
-  ];
-  const dollar = { cx: 0.50, cy: 0.330, h: 0.150 };
-
-  // Para version maskable encogemos el contenido hacia el centro (zona segura):
-  // muestreamos en "coordenadas de diseño" ampliando desde el centro.
-  const shrink = maskable ? 0.74 : 1;
-
-  // Color de UNA muestra (nx, ny en 0..1)
-  function sample(nx, ny) {
-    // fondo: gradiente vertical + luz suave arriba-izquierda + viñeta en bordes
-    let c = mixC(topC, botC, ny);
-    const dl = Math.hypot(nx - 0.32, ny - 0.18);
-    c = mixC(c, [255, 255, 255], 0.10 * (1 - smooth(0.0, 0.75, dl)));
-    const dv = Math.hypot(nx - 0.5, ny - 0.5);
-    c = mixC(c, [0, 0, 0], 0.16 * smooth(0.55, 0.85, dv));
-
-    // coords de diseño (para encoger el contenido en la version maskable)
-    const px = 0.5 + (nx - 0.5) / shrink;
-    const py = 0.5 + (ny - 0.5) / shrink;
-
-    for (const b of bars) {
-      const hh = (baseline - b.top) / 2, cy = b.top + hh;
-      // sombra suave proyectada abajo-derecha
-      const sds = sdRoundRect(px - 0.018, py - 0.022, b.cx, cy, hw, hh, rad);
-      c = mixC(c, [0, 0, 0], 0.24 * (1 - smooth(-0.005, 0.03, sds)));
-      // la barra
-      const sd = sdRoundRect(px, py, b.cx, cy, hw, hh, rad);
-      if (sd < 0) {
-        const t = clamp01((py - b.top) / (baseline - b.top));
-        let fill = mixC(b.light, b.dark, t);                   // gradiente de volumen
-        fill = mixC(fill, [255, 255, 255], 0.20 * (1 - smooth(0, 0.12, t)));   // brillo arriba
-        // borde izquierdo iluminado (sensacion de volumen)
-        const edge = smooth(0.012, 0.0, px - (b.cx - hw));
-        fill = mixC(fill, [255, 255, 255], 0.22 * edge);
-        c = fill;
-      }
-    }
-
-    for (const s of stars) {
-      if (inStar(px, py, s.cx, s.cy, s.R)) c = white;
-    }
-    if (inDollar(px, py, dollar.cx, dollar.cy, dollar.h)) c = white;
-
-    return c;
-  }
-
-  // Render con supersampling 3x3
-  const SS = 3;
+  const SS = 6, n = SS * SS, r = esquina * 256;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let r = 0, g = 0, b = 0;
-      for (let sy = 0; sy < SS; sy++) {
-        for (let sx = 0; sx < SS; sx++) {
-          const cc = sample((x + (sx + 0.5) / SS) / size, (y + (sy + 0.5) / SS) / size);
-          r += cc[0]; g += cc[1]; b += cc[2];
-        }
+      const suma = [0, 0, 0];
+      let dentro = 0;
+      for (let k = 0; k < n; k++) {
+        const px = ((x + ((k % SS) + 0.5) / SS) / size) * 256;
+        const py = ((y + (Math.floor(k / SS) + 0.5) / SS) / size) * 256;
+        const ex = Math.max(r - px, px - (256 - r), 0), ey = Math.max(r - py, py - (256 - r), 0);
+        if (r && Math.hypot(ex, ey) > r) continue;
+        const c = colorEn(128 + (px - 128) / escala, 128 + (py - 128) / escala) || FONDO;
+        dentro++;
+        for (let i = 0; i < 3; i++) suma[i] += c[i];
       }
-      const n = SS * SS, i = (y * size + x) * 4;
-      rgba[i] = Math.round(r / n);
-      rgba[i + 1] = Math.round(g / n);
-      rgba[i + 2] = Math.round(b / n);
-      rgba[i + 3] = 255;
+      const i = (y * size + x) * 4;
+      for (let k = 0; k < 3; k++) rgba[i + k] = dentro ? Math.round(suma[k] / dentro) : 0;
+      rgba[i + 3] = Math.round((dentro / n) * 255);
     }
   }
   return rgba;
@@ -212,15 +135,15 @@ function drawIcon(size, { maskable = false } = {}) {
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const targets = [
-  { name: "icon-32.png", size: 32 },
+  { name: "icon-32.png", size: 32, escala: 1.05, esquina: 0.2 },   // pestaña del navegador: la D casi llena el cuadro
   { name: "icon-180.png", size: 180 },
   { name: "icon-192.png", size: 192 },
   { name: "icon-512.png", size: 512 },
-  { name: "icon-512-maskable.png", size: 512, maskable: true },
+  { name: "icon-512-maskable.png", size: 512, escala: 0.66 },   // Android lo recorta en circulo
 ];
 
 for (const t of targets) {
-  const rgba = drawIcon(t.size, { maskable: t.maskable });
+  const rgba = drawIcon(t.size, t);
   const png = encodePNG(t.size, t.size, rgba);
   fs.writeFileSync(path.join(OUT_DIR, t.name), png);
   console.log(`  ${t.name} (${png.length} bytes)`);

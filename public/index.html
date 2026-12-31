@@ -9,8 +9,8 @@
   <meta name="theme-color" content="#071a1c" />
 
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=3" />
-  <link rel="apple-touch-icon" href="icons/icon-180.png?v=3" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png?v=4" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png?v=4" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Divi" />
@@ -18,11 +18,11 @@
   <link rel="preload" href="vendor/fuentes/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" as="image" href="monedas/bs-a.webp?v=1" />
   <link rel="preload" as="image" href="monedas/usd-a.webp?v=1" />
-  <link rel="stylesheet" href="styles.css?v=66" />
+  <link rel="stylesheet" href="styles.css?v=69" />
   <script defer src="vendor/chart.umd.min.js"></script>
-  <script defer src="dias.js?v=66"></script>
-  <script defer src="compra.js?v=66"></script>
-  <script defer src="app.js?v=66"></script>
+  <script defer src="dias.js?v=69"></script>
+  <script defer src="compra.js?v=69"></script>
+  <script defer src="app.js?v=69"></script>
 </head>
 <body>
   <svg width="0" height="0" class="iconos" aria-hidden="true">
@@ -46,8 +46,7 @@
   </div>
 
   <header class="app-header" inert>
-    <img src="icons/icon-192.png?v=3" alt="" class="brand-logo" width="28" height="28" />
-    <h1>Divi</h1>
+    <h1><svg class="marca" viewBox="30 30 415 200" width="66" height="32" role="img" aria-label="Divi"><g class="marca-bcv"><path class="cinta" d="M66 112V56H118A72 72 0 0 1 190 128"/><path d="M165 128H215L190 158Z"/></g><g class="marca-usdt"><path class="cinta" d="M161 186A72 72 0 0 1 118 200H66V162"/><path d="M41 164H91L66 134Z"/></g><path class="marca-ivi" transform="translate(135.2 67.6) scale(.7)" d="M168 96H204V208H168ZM186 41A21 21 0 1 1 186 83A21 21 0 1 1 186 41ZM234 96H274L300 162L326 96H366L318 208H282ZM396 96H432V208H396ZM414 41A21 21 0 1 1 414 83A21 21 0 1 1 414 41Z"/></svg></h1>
     <p class="fresco" id="fresco"></p>
     <button type="button" class="icon-btn hoy-btn" id="hoyBtn" aria-expanded="false" aria-controls="hoyPanel" aria-label="¿Conviene hoy?"><svg class="ico" aria-hidden="true"><use href="#i-hoy"></use></svg><i class="hoy-punto" id="hoyPunto" hidden></i></button>
     <section class="hoy" id="hoyPanel" aria-labelledby="hoyNombre" hidden>
